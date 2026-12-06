@@ -32,9 +32,7 @@ fun DrivingDashboardWidget(
     showPeakHold: Boolean,
     showMinMax: Boolean,
 ) {
-    val protectedReading = displayableReading(reading, freshness)?.takeUnless {
-        config.type == com.nowtuneup.app.domain.model.DashboardWidgetType.SHIFT_LIGHT && freshness != DataFreshness.LIVE
-    }
+    val protectedReading = displayableReading(reading, freshness)
     androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
         androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxSize()) {
             DashboardWidgetView(config, protectedReading, reduceMotion, dtcCount,

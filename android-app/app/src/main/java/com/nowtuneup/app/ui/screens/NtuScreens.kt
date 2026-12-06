@@ -47,9 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import kotlinx.coroutines.delay
 import com.nowtuneup.app.ui.connection.ConnectionHealthPanel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -62,11 +60,15 @@ import com.nowtuneup.app.data.obd.elm.Elm327Client
 import com.nowtuneup.app.data.obd.pid.DerivedPids
 import com.nowtuneup.app.data.obd.session.TurboDataQuality
 import com.nowtuneup.app.domain.model.ConnectionState
+import com.nowtuneup.app.domain.model.DataFreshness
 import com.nowtuneup.app.domain.model.Mode06Summary
 import com.nowtuneup.app.domain.model.ObdTransportType
 import com.nowtuneup.app.domain.model.RefreshRate
+import com.nowtuneup.app.domain.model.displayableReading
 import com.nowtuneup.app.feature.live.LiveSessionRepository
 import com.nowtuneup.app.presentation.dashboard.MainViewModel
+import com.nowtuneup.app.ui.liveReadingTimeMillis
+import com.nowtuneup.app.ui.readingFreshness
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -94,8 +96,7 @@ fun LiveDataScreen(viewModel: MainViewModel) {
     var query by rememberSaveable { mutableStateOf("") }
     val preferences by viewModel.dashboardPreferences.collectAsState()
     var showUnsupported by rememberSaveable { mutableStateOf(false) }
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(1_000); nowMillis = System.currentTimeMillis() } }
+    val nowMillis = liveReadingTimeMillis(readings, connectionState, preferences)
 
     DisposableEffect(Unit) {
         viewModel.setLiveDataVisible(true)
@@ -104,13 +105,10 @@ fun LiveDataScreen(viewModel: MainViewModel) {
         }
     }
 
-    val telemetrySamples by liveRepository.samples.collectAsState()
-
-    val visibleReadings = readings.asSequence()
-        .filter { it.supported || showUnsupported }
-        .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
-        .sortedWith(compareByDescending<com.nowtuneup.app.domain.model.VehicleReading> { it.value != null }.thenBy { it.name })
-        .toList()
+    val visibleReadings = remember(readings, query, showUnsupported) {
+        readings.filter { (it.supported || showUnsupported) && (query.isBlank() || it.name.contains(query, ignoreCase = true)) }
+            .sortedBy { it.name }
+    }
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -122,7 +120,10 @@ fun LiveDataScreen(viewModel: MainViewModel) {
             } else "เชื่อมต่อ ELM327 และเปิดสวิตช์กุญแจก่อน",
         )
         }
-        item { com.nowtuneup.app.feature.live.TelemetryPanel(liveRepository, telemetrySamples, connectionState == ConnectionState.CONNECTED, connectionUi.transportType.name) }
+        item {
+            val telemetrySamples by liveRepository.samples.collectAsState()
+            com.nowtuneup.app.feature.live.TelemetryPanel(liveRepository, telemetrySamples, connectionState == ConnectionState.CONNECTED, connectionUi.transportType.name)
+        }
         item {
         OutlinedTextField(
             value = query,
@@ -147,29 +148,30 @@ fun LiveDataScreen(viewModel: MainViewModel) {
             ) }
             else -> {
                 items(visibleReadings, key = { it.pid }) { reading ->
-                    val ageMillis = (nowMillis - reading.updatedAt).coerceAtLeast(0L)
                     val turboWaiting = reading.pid == DerivedPids.TURBO_PRESSURE && turboQuality != TurboDataQuality.GOOD
+                    val freshness = readingFreshness(reading, connectionState, nowMillis, preferences)
+                    val value = displayableReading(reading, freshness)?.value?.takeUnless { turboWaiting }
                     Card(Modifier.fillMaxWidth()) {
-                    ListItem(
-                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        headlineContent = { Text(reading.name, fontWeight = FontWeight.SemiBold) },
-                        overlineContent = { Text(if (reading.pid == DerivedPids.TURBO_PRESSURE) "Turbo จาก MAP − BARO • ${turboQuality.name}" else "PID 01%02X".format(reading.pid)) },
-                        supportingContent = { Text(when {
-                            !reading.supported -> "รถไม่รองรับ PID นี้"
-                            turboWaiting -> "รอ MAP/BARO คู่ใหม่ที่เชื่อถือได้"
-                            reading.value == null -> "รอข้อมูลล่าสุด"
-                            ageMillis <= 1_500L -> "ข้อมูลสด"
-                            ageMillis <= 4_000L -> "ข้อมูลล่าช้าเล็กน้อย"
-                            else -> "ข้อมูลเก่า ระบบกำลังลดภาระ ELM327"
-                        }) },
-                        trailingContent = {
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(reading.value?.takeIf { it.isFinite() && reading.supported && !turboWaiting && ageMillis <= preferences.staleAfterMillis }?.let { "%.1f".format(it) } ?: "—", fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace, color = if (reading.value != null && ageMillis <= 1_500L && !turboWaiting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(reading.unit, style = MaterialTheme.typography.labelSmall)
-                            }
-                        },
-                    )
+                        ListItem(
+                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            headlineContent = { Text(reading.name, fontWeight = FontWeight.SemiBold) },
+                            overlineContent = { Text(if (reading.pid == DerivedPids.TURBO_PRESSURE) "Turbo จาก MAP − BARO • ${turboQuality.name}" else "PID 01%02X".format(reading.pid)) },
+                            supportingContent = { Text(when {
+                                !reading.supported -> "รถไม่รองรับ PID นี้"
+                                turboWaiting -> "รอ MAP/BARO คู่ใหม่ที่เชื่อถือได้"
+                                freshness == DataFreshness.LIVE -> "ข้อมูลสด"
+                                freshness == DataFreshness.DELAYED -> "ข้อมูลล่าช้า"
+                                freshness == DataFreshness.STALE -> "ข้อมูลเก่า"
+                                else -> "ยังไม่มีข้อมูลสด"
+                            }) },
+                            trailingContent = {
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(value?.let { "%.1f".format(it) } ?: "—", fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace, color = if (value != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(reading.unit, style = MaterialTheme.typography.labelSmall)
+                                }
+                            },
+                        )
                     }
                 }
             }
@@ -239,7 +241,7 @@ fun DiagnosticsScreen(viewModel: MainViewModel) {
                 ) { Text("อ่าน On-board monitor (Mode 06)") }
             }
             mode06Message?.let { item { Text(it, style = MaterialTheme.typography.bodySmall) } }
-            if (identity.vin == null) item { TextButton(onClick = viewModel::refreshVehicleIdentity) { Text("ลองอ่าน VIN อีกครั้ง") } }
+            if (identity.vin == null) item { TextButton(onClick = viewModel::refreshVehicleIdentity) { Text("อ่าน VIN") } }
         }
 
         overview?.let { result ->

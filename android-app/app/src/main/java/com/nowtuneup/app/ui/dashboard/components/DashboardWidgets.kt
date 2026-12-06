@@ -54,7 +54,7 @@ fun DashboardWidgetView(
         elevation = CardDefaults.cardElevation(0.dp),
     ) {
         when (config.type.primaryGaugePresentation()) {
-            PrimaryGaugePresentation.DIAL -> DialGauge(config, binding, reduceMotion)
+            PrimaryGaugePresentation.DIAL -> DialGauge(config, binding, reduceMotion || freshness != null)
             PrimaryGaugePresentation.DIGITAL -> DigitalGauge(config, binding)
             null -> when(config.type) {
                 DashboardWidgetType.SHIFT_LIGHT -> ShiftLightWidget(config, reading)
@@ -161,11 +161,11 @@ fun DialGauge(config: DashboardWidgetConfig, binding: TelemetryGaugeBinding, red
     val target = binding.value?.let {
         ((it - binding.minimum) / (binding.maximum - binding.minimum)).toFloat().coerceIn(0f, 1f)
     }
-    val animated by animateFloatAsState(
-        targetValue = target ?: 0f,
-        animationSpec = tween(if (reduceMotion || target == null) 0 else 160),
-        label = "dial-display-only",
-    )
+    val needle = if (reduceMotion || target == null) target else animateFloatAsState(
+        targetValue = target,
+        animationSpec = tween(160),
+        label = "dial-preview",
+    ).value
     val ink = MaterialTheme.colorScheme.onSurfaceVariant
     val track = MaterialTheme.colorScheme.outlineVariant
     val accent = if (binding.severity == AlertSeverity.NORMAL) MaterialTheme.colorScheme.primary
@@ -201,8 +201,8 @@ fun DialGauge(config: DashboardWidgetConfig, binding: TelemetryGaugeBinding, red
                 )
                 drawLine(ink.copy(alpha = 0.62f), inner, outer, 1.dp.toPx())
             }
-            if (target != null) {
-                val angle = Math.toRadians((135f + 270f * animated).toDouble())
+            if (needle != null) {
+                val angle = Math.toRadians((135f + 270f * needle).toDouble())
                 drawLine(
                     accent,
                     center,

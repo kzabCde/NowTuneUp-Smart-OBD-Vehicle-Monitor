@@ -60,6 +60,16 @@ class PidPollingSchedulerTest {
     }
 
     @Test
+    fun oneFastPidDoesNotStarveOtherRequestedSensors() {
+        val supported = setOf(0x0C, 0x05, 0x2F, 0x33, 0x42)
+        val scheduler = PidPollingScheduler(supported, requestedPids = supported)
+        val cycle = scheduler.snapshot()
+
+        assertEquals(setOf(0x0C, 0x05, 0x2F), cycle.take(3).map { it.pid }.toSet())
+        assertEquals(supported, cycle.map { it.pid }.toSet())
+    }
+
+    @Test
     fun nextWrapsWithoutChangingDeterministicOrder() {
         val scheduler = PidPollingScheduler(setOf(0x0C, 0x05, 0x42))
         val expected = scheduler.snapshot()

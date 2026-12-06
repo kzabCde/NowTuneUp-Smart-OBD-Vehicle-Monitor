@@ -69,7 +69,6 @@ class ObdSessionManager @Inject constructor(
     private val healthTracker = AdapterHealthTracker()
     private val speedWindow = ArrayDeque<ObdSpeedSample>()
     private var polling: Job? = null
-    private var identityProbe: Job? = null
     private var performanceIndex = 0
     private var latestRpm: Double? = null
 
@@ -81,8 +80,10 @@ class ObdSessionManager @Inject constructor(
 
     suspend fun connect(): Result<Unit> {
         pause()
-        identityProbe?.cancel()
+        _supportedPids.value = emptySet()
+        updateSupportFlags(emptySet())
         resetPerformanceTelemetry()
+        _vehicleIdentity.value = VehicleIdentity()
         turboEstimator.reset()
         _turboQuality.value = TurboDataQuality.STALE
         latestRpm = null
@@ -94,12 +95,11 @@ class ObdSessionManager @Inject constructor(
             check(result.ecuConnected) { "ECU communication was not confirmed" }
             val discovered = discoverSupportedPids()
             check(discovered.isNotEmpty()) { "Vehicle reported no supported Mode 01 PIDs" }
-            _supportedPids.value = discovered
             updateSupportFlags(discovered)
+            _supportedPids.value = discovered
             updateSpeedReadiness()
             logger.info("OBD", "ECU ready with ${discovered.size} supported Mode 01 PIDs")
             startPolling()
-            scheduleVehicleIdentityProbe()
         }.onFailure { error ->
             logger.error("OBD", "Connection or initialization failed", error)
             disconnect()
@@ -136,8 +136,6 @@ class ObdSessionManager @Inject constructor(
             vehicleProfiles.saveLastSessionReport(diagnosticReport())
         }
         pause()
-        identityProbe?.cancel()
-        identityProbe = null
         setPerformanceSampling(false)
         resetPerformanceTelemetry()
         turboEstimator.reset()
@@ -152,8 +150,10 @@ class ObdSessionManager @Inject constructor(
 
     /** Null requests all supported PIDs; a set requests only values needed by the current UX. */
     fun setRequestedPids(pids: Set<Int>?) {
-        requestedPids = expandRequestedPids(pids)
-        val label = requestedPids?.sorted()?.joinToString { "0x%02X".format(it) } ?: "ALL"
+        val demand = expandRequestedPids(pids)
+        if (demand == requestedPids) return
+        requestedPids = demand
+        val label = demand?.sorted()?.joinToString { "0x%02X".format(it) } ?: "ALL"
         logger.info("Polling", "Demand updated: $label")
     }
 
@@ -171,8 +171,9 @@ class ObdSessionManager @Inject constructor(
 
     fun startPolling() {
         if (polling?.isActive == true || connectionState.value != ConnectionState.CONNECTED) return
-        val standardScheduler = PidPollingScheduler(_supportedPids.value, requestedPids)
-        if (standardScheduler.isEmpty()) return
+        val pollablePids = _supportedPids.value.intersect(TELEMETRY_PIDS)
+        if (pollablePids.isEmpty()) return
+        val standardScheduler = PidPollingScheduler(pollablePids, requestedPids)
 
         polling = scope.launch {
             var consecutiveHealthFailures = 0
@@ -325,6 +326,7 @@ class ObdSessionManager @Inject constructor(
 
     suspend fun readDtcs() = withPollingPaused { elm327.readStoredDtcs() }
 
+    // Mode 09 shares the live command queue, so the diagnostics screen triggers VIN reads explicitly.
     suspend fun readVehicleIdentity(): Result<String> = withPollingPaused {
         elm327.readVin().onSuccess { vin -> updateVehicleIdentity(vin) }
     }
@@ -425,16 +427,6 @@ class ObdSessionManager @Inject constructor(
         }
     }
 
-    private fun scheduleVehicleIdentityProbe() {
-        identityProbe?.cancel()
-        identityProbe = scope.launch {
-            delay(1_200L)
-            readVehicleIdentity().onFailure {
-                logger.info("Vehicle", "Mode 09 VIN not available: ${it.message}")
-            }
-        }
-    }
-
     private fun updateVehicleIdentity(vin: String) {
         val normalized = vin.trim().uppercase()
         if (normalized.length != 17) return
@@ -494,7 +486,6 @@ class ObdSessionManager @Inject constructor(
 
     fun shutdown() {
         pause()
-        identityProbe?.cancel()
         scope.cancel()
     }
 
@@ -670,6 +661,7 @@ class ObdSessionManager @Inject constructor(
         private const val SPEED_FRESH_MILLIS = 1_800L
         private const val KOEO_MAX_RPM = 50.0
         private val DEFAULT_CORE_DEMAND = setOf(0x0C, 0x0D, 0x05)
+        private val TELEMETRY_PIDS = StandardPids.all.mapTo(mutableSetOf()) { it.pid }
 
         fun defaultReadings(): List<VehicleReading> = StandardPids.all.map { definition ->
             VehicleReading(

@@ -2,24 +2,11 @@ package com.nowtuneup.app.ui.motion
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -27,10 +14,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -38,7 +21,6 @@ object NtuMotion {
     const val Quick = 150
     const val Standard = 220
     const val Emphasis = 300
-    const val Splash = 200
 }
 
 val LocalNtuReduceMotion = staticCompositionLocalOf { false }
@@ -50,59 +32,6 @@ fun Modifier.ntuAnimateContentSize(): Modifier =
 val NtuGraphite = Color(0xFF080B0E)
 val NtuWhite = Color(0xFFF5F7F8)
 val NtuAccentBlue = Color(0xFF4F8EF7)
-
-@Composable
-fun NowTuneUpSplash(
-    reduceMotion: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val progress = remember { Animatable(if (reduceMotion) 1f else 0f) }
-    LaunchedEffect(reduceMotion) {
-        if (reduceMotion) {
-            progress.snapTo(1f)
-        } else {
-            progress.snapTo(0f)
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-            )
-        }
-    }
-
-    Box(
-        modifier = modifier.fillMaxSize().background(NtuGraphite),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            modifier = Modifier.graphicsLayer {
-                alpha = 0.35f + progress.value * 0.65f
-                val scale = 1f
-                scaleX = scale
-                scaleY = scale
-            },
-        ) {
-            NowTuneUpLogoMark(
-                sweepProgress = progress.value,
-                modifier = Modifier.size(96.dp),
-            )
-            Text(
-                text = "NOWTUNEUP",
-                color = NtuWhite,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 2.4.sp,
-            )
-            Text(
-                text = "SMART OBD • PERFORMANCE TELEMETRY",
-                color = NtuWhite.copy(alpha = 0.56f),
-                style = MaterialTheme.typography.labelSmall,
-                letterSpacing = 1.1.sp,
-            )
-        }
-    }
-}
 
 @Composable
 fun NowTuneUpLogoMark(

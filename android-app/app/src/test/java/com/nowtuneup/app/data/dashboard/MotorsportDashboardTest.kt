@@ -1,17 +1,30 @@
 package com.nowtuneup.app.data.dashboard
 
 import com.nowtuneup.app.domain.model.*
+import com.nowtuneup.app.ui.readingFreshness
 import org.junit.Assert.*
 import org.junit.Test
 
 class MotorsportDashboardTest {
-    @Test fun disconnectedAndStaleValuesAreNeverDisplayed() {
+    @Test fun onlyLiveReadingsAreDisplayed() {
         val reading = VehicleReading(0x0C, "RPM", 5000.0, "rpm")
-        DataFreshness.entries.filter { it !in listOf(DataFreshness.LIVE, DataFreshness.DELAYED) }.forEach {
+        DataFreshness.entries.filter { it != DataFreshness.LIVE }.forEach {
             assertNull(displayableReading(reading, it))
         }
         assertEquals(reading, displayableReading(reading, DataFreshness.LIVE))
         assertNull(displayableReading(reading.copy(value = Double.NaN), DataFreshness.LIVE))
+    }
+
+    @Test fun incomingReadingIsLiveAndExpiresAtTheConfiguredBoundary() {
+        val reading = VehicleReading(0x0D, "Speed", 42.0, "km/h", updatedAt = 2_000L)
+        val preferences = DashboardPreferences(delayedAfterMillis = 1_200L, staleAfterMillis = 3_000L)
+        val connected = ConnectionState.CONNECTED
+
+        assertEquals(DataFreshness.LIVE, readingFreshness(reading, connected, 1_990L, preferences))
+        assertEquals(DataFreshness.LIVE, readingFreshness(reading, connected, 3_200L, preferences))
+        assertEquals(DataFreshness.DELAYED, readingFreshness(reading, connected, 3_201L, preferences))
+        assertEquals(DataFreshness.STALE, readingFreshness(reading, connected, 5_001L, preferences))
+        assertEquals(DataFreshness.NO_DATA, readingFreshness(reading, ConnectionState.DISCONNECTED, 2_000L, preferences))
     }
     @Test fun shiftStagesRequireDriverConfigurationAndActualRpm() {
         assertNull(ShiftLightConfig().stage(6000.0))

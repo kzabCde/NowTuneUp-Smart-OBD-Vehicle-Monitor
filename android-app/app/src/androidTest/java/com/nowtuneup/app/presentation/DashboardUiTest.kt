@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -15,6 +16,10 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.nowtuneup.app.data.dashboard.DashboardDefaults
 import com.nowtuneup.app.domain.model.DashboardConfig
+import com.nowtuneup.app.domain.model.DashboardLayout
+import com.nowtuneup.app.domain.model.DashboardPreferences
+import com.nowtuneup.app.domain.model.ConnectionState
+import com.nowtuneup.app.domain.model.VehicleReading
 import com.nowtuneup.app.presentation.theme.DaylightTheme
 import com.nowtuneup.app.presentation.theme.GraphiteTheme
 import com.nowtuneup.app.presentation.theme.NtuTheme
@@ -22,6 +27,7 @@ import com.nowtuneup.app.ui.components.NtuEmptyState
 import com.nowtuneup.app.ui.components.NtuPanel
 import com.nowtuneup.app.ui.components.NtuScreenHeader
 import com.nowtuneup.app.ui.dashboard.editor.DashboardEditor
+import com.nowtuneup.app.ui.dashboard.DashboardScreen
 import androidx.compose.material3.Text
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -99,6 +105,37 @@ class DashboardUiTest {
         }
         compose.onNodeWithText("123.4").assertDoesNotExist()
         compose.onNodeWithText("Unavailable").assertIsDisplayed()
+    }
+
+    @Test fun incomingValuesRenderImmediatelyAndExpireWhenTheSourceStops() {
+        val speed = DashboardDefaults.widgetCatalog.first { it.pid == 0x0D }
+            .copy(title = "Speed", decimals = 0, canvasX = 0, canvasY = 0, canvasWidth = 3, canvasHeight = 24)
+        val layout = DashboardLayout(widgets = listOf(speed))
+        val profile = DashboardDefaults.newProfile().copy(portrait = layout, landscape = layout)
+        val readings = mutableStateOf(emptyList<VehicleReading>())
+        compose.setContent {
+            NtuTheme(GraphiteTheme) {
+                DashboardScreen(
+                    config = profile, readings = readings.value, readingStats = emptyMap(),
+                    preferences = DashboardPreferences(delayedAfterMillis = 2_000L, staleAfterMillis = 4_000L),
+                    connectionState = ConnectionState.CONNECTED, dtcCount = null, activeAlerts = emptyList(),
+                    pageIndex = 0, pageCount = 1, controlsVisible = false, onConnectionAction = {},
+                    onEdit = {}, onEnterFocus = {}, onExitFocus = {}, onExitHud = {}, onToggleHudMirror = {},
+                    onToggleControls = {}, onToggleTouchLock = {}, onResetStats = {},
+                )
+            }
+        }
+
+        compose.onNodeWithText("รอข้อมูล ECU").assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        for (value in listOf(62, 74)) {
+            compose.runOnIdle { readings.value = listOf(VehicleReading(0x0D, "Speed", value.toDouble(), "km/h")) }
+            compose.mainClock.advanceTimeBy(48L)
+            compose.onNodeWithText(value.toString()).assertIsDisplayed()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitUntil(timeoutMillis = 5_000L) { compose.onAllNodesWithText("74").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("74").assertDoesNotExist()
     }
 
     @Test fun compactDialAndDigitalGaugesKeepLabelsWithoutShowingCachedValues() {
