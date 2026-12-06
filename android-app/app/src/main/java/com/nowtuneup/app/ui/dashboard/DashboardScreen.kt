@@ -24,11 +24,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -47,15 +43,15 @@ import com.nowtuneup.app.domain.model.DashboardAlert
 import com.nowtuneup.app.domain.model.DashboardConfig
 import com.nowtuneup.app.domain.model.DashboardLayout
 import com.nowtuneup.app.domain.model.DashboardPreferences
-import com.nowtuneup.app.domain.model.DataFreshness
 import com.nowtuneup.app.domain.model.ReadingStats
 import com.nowtuneup.app.domain.model.VehicleReading
 import com.nowtuneup.app.ui.adaptive.AdaptiveLayoutResolver
 import com.nowtuneup.app.ui.adaptive.ResolvedDeviceLayout
 import com.nowtuneup.app.ui.dashboard.components.DrivingDashboardWidget
 import com.nowtuneup.app.ui.dashboard.components.label
+import com.nowtuneup.app.ui.liveReadingTimeMillis
+import com.nowtuneup.app.ui.readingFreshness
 import com.nowtuneup.app.util.DisplayReadingAdapter
-import kotlinx.coroutines.delay
 
 /**
  * Runtime renderer for the v2 Custom HUD.
@@ -101,14 +97,6 @@ fun DashboardScreen(
         if (preferences.hudMode) onExitHud() else onExitFocus()
     }
     val compact = landscape || deviceLayout != ResolvedDeviceLayout.PHONE
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1_000)
-            now = System.currentTimeMillis()
-        }
-    }
 
     Box(
         modifier = Modifier
@@ -159,7 +147,6 @@ fun DashboardScreen(
                 preferences = preferences,
                 connectionState = connectionState,
                 dtcCount = dtcCount,
-                now = now,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -187,9 +174,11 @@ private fun CustomHudCanvas(
     preferences: DashboardPreferences,
     connectionState: ConnectionState,
     dtcCount: Int?,
-    now: Long,
     modifier: Modifier = Modifier,
 ) {
+    val now = liveReadingTimeMillis(readings, connectionState, preferences)
+    val readingsByPid = remember(readings) { readings.associateBy { it.pid } }
+    val widgets = remember(layout.widgets) { layout.widgets.sortedWith(compareBy({ it.zIndex }, { it.id })) }
     val background = layout.background?.let { Color(it) } ?: Color.Transparent
     BoxWithConstraints(
         modifier = modifier
@@ -211,41 +200,39 @@ private fun CustomHudCanvas(
         val cellWidth = maxWidth / layout.columns.coerceAtLeast(1).toFloat()
         val cellHeight = maxHeight / layout.rows.coerceAtLeast(1).toFloat()
 
-        layout.widgets
-            .sortedWith(compareBy({ it.zIndex }, { it.id }))
-            .forEach { widget ->
-                val x = widget.canvasX.coerceIn(0, (layout.columns - 1).coerceAtLeast(0))
-                val y = widget.canvasY.coerceIn(0, (layout.rows - 1).coerceAtLeast(0))
-                val width = widget.canvasWidth.coerceIn(1, (layout.columns - x).coerceAtLeast(1))
-                val height = widget.canvasHeight.coerceIn(1, (layout.rows - y).coerceAtLeast(1))
+        widgets.forEach { widget ->
+            val x = widget.canvasX.coerceIn(0, (layout.columns - 1).coerceAtLeast(0))
+            val y = widget.canvasY.coerceIn(0, (layout.rows - 1).coerceAtLeast(0))
+            val width = widget.canvasWidth.coerceIn(1, (layout.columns - x).coerceAtLeast(1))
+            val height = widget.canvasHeight.coerceIn(1, (layout.rows - y).coerceAtLeast(1))
 
-                val nativeReading = readings.firstOrNull { it.pid == widget.pid }
-                val displayReading = DisplayReadingAdapter.reading(nativeReading, widget.unit)
-                val displayStats = DisplayReadingAdapter.stats(
-                    stats = readingStats[widget.pid],
-                    sourceUnit = nativeReading?.unit.orEmpty(),
-                    target = widget.unit,
+            val nativeReading = readingsByPid[widget.pid]
+            val displayReading = DisplayReadingAdapter.reading(nativeReading, widget.unit)
+            val displayStats = DisplayReadingAdapter.stats(
+                stats = readingStats[widget.pid],
+                sourceUnit = nativeReading?.unit.orEmpty(),
+                target = widget.unit,
+            )
+
+            Box(
+                modifier = Modifier
+                    .offset(x = cellWidth * x.toFloat(), y = cellHeight * y.toFloat())
+                    .size(width = cellWidth * width.toFloat(), height = cellHeight * height.toFloat())
+                    .padding(3.dp)
+                    .zIndex(widget.zIndex.toFloat()),
+            ) {
+                DrivingDashboardWidget(
+                    config = widget,
+                    reading = displayReading,
+                    stats = displayStats,
+                    freshness = readingFreshness(nativeReading, connectionState, now, preferences),
+                    reduceMotion = preferences.reduceMotion || preferences.drivingMode,
+                    dtcCount = dtcCount,
+                    showPeakHold = preferences.showPeakHold,
+                    showMinMax = preferences.showMinMax,
                 )
-
-                Box(
-                    modifier = Modifier
-                        .offset(x = cellWidth * x.toFloat(), y = cellHeight * y.toFloat())
-                        .size(width = cellWidth * width.toFloat(), height = cellHeight * height.toFloat())
-                        .padding(3.dp)
-                        .zIndex(widget.zIndex.toFloat()),
-                ) {
-                    DrivingDashboardWidget(
-                        config = widget,
-                        reading = displayReading,
-                        stats = displayStats,
-                        freshness = readingFreshness(nativeReading, connectionState, now, preferences),
-                        reduceMotion = preferences.reduceMotion || preferences.drivingMode,
-                        dtcCount = dtcCount,
-                        showPeakHold = preferences.showPeakHold,
-                        showMinMax = preferences.showMinMax,
-                    )
-                }
             }
+        }
     }
 }
 
@@ -365,35 +352,6 @@ private fun AlertBanner(alert: DashboardAlert, compact: Boolean) {
             fontWeight = FontWeight.Bold,
             style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
         )
-    }
-}
-
-private fun readingFreshness(
-    reading: VehicleReading?,
-    connectionState: ConnectionState,
-    now: Long,
-    preferences: DashboardPreferences,
-): DataFreshness {
-    if (connectionState != ConnectionState.CONNECTED) {
-        return if (connectionState in setOf(
-                ConnectionState.CONNECTING,
-                ConnectionState.INITIALIZING,
-                ConnectionState.DEVICE_DETECTED,
-            )
-        ) {
-            DataFreshness.RECONNECTING
-        } else {
-            DataFreshness.NO_DATA
-        }
-    }
-    if (reading == null) return DataFreshness.NO_DATA
-    if (!reading.supported) return DataFreshness.UNSUPPORTED
-    if (reading.value?.isFinite() != true || reading.updatedAt > now) return DataFreshness.NO_DATA
-    val age = (now - reading.updatedAt).coerceAtLeast(0L)
-    return when {
-        age <= preferences.delayedAfterMillis -> DataFreshness.LIVE
-        age <= preferences.staleAfterMillis -> DataFreshness.DELAYED
-        else -> DataFreshness.STALE
     }
 }
 

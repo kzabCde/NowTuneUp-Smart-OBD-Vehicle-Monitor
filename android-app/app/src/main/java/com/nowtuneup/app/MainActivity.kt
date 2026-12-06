@@ -61,7 +61,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import com.nowtuneup.app.ui.components.NtuPanel as Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -110,8 +109,6 @@ import com.nowtuneup.app.ui.adaptive.ResolvedDeviceLayout
 import com.nowtuneup.app.ui.connection.ConnectionScreen
 import com.nowtuneup.app.ui.dashboard.DashboardScreen
 import com.nowtuneup.app.ui.dashboard.editor.DashboardEditor
-import com.nowtuneup.app.ui.motion.NtuMotion
-import com.nowtuneup.app.ui.motion.NowTuneUpSplash
 import com.nowtuneup.app.ui.screens.DiagnosticsScreen
 import com.nowtuneup.app.ui.screens.LiveDataScreen
 import com.nowtuneup.app.ui.screens.SettingsScreen
@@ -154,7 +151,6 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
     val vehicleRepository = rememberVehicleProfileRepository()
     val vehicleProfiles by vehicleRepository.profiles.collectAsState()
     val activeVehicle = vehicleProfiles.firstOrNull { it.isActive }
-    var splashVisible by rememberSaveable { mutableStateOf(true) }
     val context = LocalContext.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -169,13 +165,6 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
     val chromeHidden = selectedDestination == AppDestination.HOME && (preferences.focusMode || preferences.hudMode || headUnitImmersive)
     val useNavigationRail = deviceLayout != ResolvedDeviceLayout.PHONE || configuration.screenWidthDp > configuration.screenHeightDp
     val activity = context as? Activity
-
-    LaunchedEffect(preferences.reduceMotion) {
-        if (splashVisible) {
-            if (!preferences.reduceMotion) delay(NtuMotion.Splash.toLong())
-            splashVisible = false
-        }
-    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -245,7 +234,7 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
         }
     }
 
-    BackHandler(enabled = !splashVisible && (secondaryPage != null || selectedDestination != AppDestination.HOME || chromeHidden)) {
+    BackHandler(enabled = secondaryPage != null || selectedDestination != AppDestination.HOME || chromeHidden) {
         when {
             secondaryPage != null -> secondaryPage = null
             chromeHidden -> { viewModel.setFocusMode(false); viewModel.setHudMode(false); viewModel.setHeadUnitImmersive(false) }
@@ -271,90 +260,86 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
             }
             onDispose { }
         }
-        when {
-            splashVisible -> NowTuneUpSplash(reduceMotion = preferences.reduceMotion)
-
-            else -> Scaffold(
-                topBar = {
-                    if (!chromeHidden) {
-                        TopAppBar(
-                            navigationIcon = {
-                                if (secondaryPage != null) IconButton(onClick = { secondaryPage = null }, enabled = !performanceActive) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "กลับ")
-                                } else NowTuneUpLogoMark(Modifier.padding(start = 12.dp, end = 6.dp).size(28.dp),
-                                    foreground = MaterialTheme.colorScheme.onSurface,
-                                    accent = MaterialTheme.colorScheme.primary,
-                                    background = MaterialTheme.colorScheme.surface)
-                            },
-                            title = {
-                                Column {
-                                    Text(secondaryPage?.let { when(it) { "connection" -> "การเชื่อมต่อ"; "diagnostics" -> "ตรวจปัญหา"; "live" -> "ข้อมูลสด"; else -> "รถของฉัน" } } ?: selectedDestination.title, style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${activeVehicle?.displayName ?: "NowTuneUp"} · ${connectionState.shortLabel()}", style = MaterialTheme.typography.labelSmall,
-                                        color = if (connectionState == ConnectionState.ERROR) MaterialTheme.colorScheme.error
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            },
-                            actions = {
-                                IconButton(onClick = { openGarage("connection") }, enabled = !performanceActive) {
-                                    Icon(if (connectionState == ConnectionState.CONNECTED) Icons.Default.CheckCircle else Icons.Default.Bluetooth,
-                                        contentDescription = "การเชื่อมต่อ: ${connectionState.shortLabel()}",
-                                        tint = if (connectionState == ConnectionState.CONNECTED) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                IconButton(onClick = { openGarage("vehicles") }, enabled = !performanceActive) {
-                                    Icon(Icons.Default.DirectionsCar, contentDescription = "จัดการโปรไฟล์รถ")
-                                }
-                            },
-                        )
-                    }
-                },
-                bottomBar = {
-                    if (!chromeHidden && !useNavigationRail) {
-                        AppBottomNavigation(selectedDestination, ::select, enabled = !performanceActive)
-                    }
-                },
-            ) { innerPadding ->
-                Row(modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
-                    if (!chromeHidden && useNavigationRail) {
-                        AppNavigationRail(selectedDestination, ::select, enabled = !performanceActive)
-                    }
-                    Box(modifier = Modifier.weight(1f)) {
-                        AnimatedContent(
-                            targetState = selectedDestination to secondaryPage,
-                            transitionSpec = {
-                                val duration = if (preferences.reduceMotion) 0 else 100
-                                fadeIn(tween(duration)) togetherWith fadeOut(tween(duration))
-                            },
-                            label = "NowTuneUp destination",
-                        ) { route ->
-                            val destination = route.first
-                            when (route.second) {
-                                "connection" -> ConnectionScreen(viewModel)
-                                "diagnostics" -> DiagnosticsScreen(viewModel)
-                                "live" -> LiveDataScreen(viewModel)
-                                "vehicles" -> VehicleProfilesScreen(repository = vehicleRepository,
-                                    onContinue = if (activeVehicle != null) ({ secondaryPage = null }) else null,
-                                    showBackAction = true, onBack = { secondaryPage = null })
-                                else -> when (destination) {
-                                    AppDestination.HOME -> Dashboard(viewModel,
-                                        onLiveData = { secondaryPage = "live" },
-                                        initiallyManage = openWorkspace,
-                                        onManagerOpened = { openWorkspace = false })
-                                    AppDestination.PERFORMANCE -> TimeSlipScreen(viewModel,
-                                        onOpenHistory = { select(AppDestination.HISTORY) },
-                                        onSessionActiveChange = { performanceActive = it })
-                                    AppDestination.HISTORY -> PerformanceHistoryScreen(viewModel, onStartPerformance = { select(AppDestination.PERFORMANCE) })
-                                    AppDestination.GARAGE -> GarageScreen(viewModel,
-                                        onManageVehicles = { secondaryPage = "vehicles" },
-                                        onConnection = { secondaryPage = "connection" },
-                                        onDiagnostics = { secondaryPage = "diagnostics" },
-                                        onLiveData = { secondaryPage = "live" })
-                                    AppDestination.SETTINGS -> SettingsScreen(viewModel, onManageDashboards = {
-                                        openWorkspace = true; select(AppDestination.HOME)
-                                    })
-                                }
+        Scaffold(
+            topBar = {
+                if (!chromeHidden) {
+                    TopAppBar(
+                        navigationIcon = {
+                            if (secondaryPage != null) IconButton(onClick = { secondaryPage = null }, enabled = !performanceActive) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "กลับ")
+                            } else NowTuneUpLogoMark(Modifier.padding(start = 12.dp, end = 6.dp).size(28.dp),
+                                foreground = MaterialTheme.colorScheme.onSurface,
+                                accent = MaterialTheme.colorScheme.primary,
+                                background = MaterialTheme.colorScheme.surface)
+                        },
+                        title = {
+                            Column {
+                                Text(secondaryPage?.let { when(it) { "connection" -> "การเชื่อมต่อ"; "diagnostics" -> "ตรวจปัญหา"; "live" -> "ข้อมูลสด"; else -> "รถของฉัน" } } ?: selectedDestination.title, style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${activeVehicle?.displayName ?: "NowTuneUp"} · ${connectionState.shortLabel()}", style = MaterialTheme.typography.labelSmall,
+                                    color = if (connectionState == ConnectionState.ERROR) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = { openGarage("connection") }, enabled = !performanceActive) {
+                                Icon(if (connectionState == ConnectionState.CONNECTED) Icons.Default.CheckCircle else Icons.Default.Bluetooth,
+                                    contentDescription = "การเชื่อมต่อ: ${connectionState.shortLabel()}",
+                                    tint = if (connectionState == ConnectionState.CONNECTED) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { openGarage("vehicles") }, enabled = !performanceActive) {
+                                Icon(Icons.Default.DirectionsCar, contentDescription = "จัดการโปรไฟล์รถ")
+                            }
+                        },
+                    )
+                }
+            },
+            bottomBar = {
+                if (!chromeHidden && !useNavigationRail) {
+                    AppBottomNavigation(selectedDestination, ::select, enabled = !performanceActive)
+                }
+            },
+        ) { innerPadding ->
+            Row(modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
+                if (!chromeHidden && useNavigationRail) {
+                    AppNavigationRail(selectedDestination, ::select, enabled = !performanceActive)
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    AnimatedContent(
+                        targetState = selectedDestination to secondaryPage,
+                        transitionSpec = {
+                            val duration = if (preferences.reduceMotion) 0 else 100
+                            fadeIn(tween(duration)) togetherWith fadeOut(tween(duration))
+                        },
+                        label = "NowTuneUp destination",
+                    ) { route ->
+                        val destination = route.first
+                        when (route.second) {
+                            "connection" -> ConnectionScreen(viewModel)
+                            "diagnostics" -> DiagnosticsScreen(viewModel)
+                            "live" -> LiveDataScreen(viewModel)
+                            "vehicles" -> VehicleProfilesScreen(repository = vehicleRepository,
+                                onContinue = if (activeVehicle != null) ({ secondaryPage = null }) else null,
+                                showBackAction = true, onBack = { secondaryPage = null })
+                            else -> when (destination) {
+                                AppDestination.HOME -> Dashboard(viewModel,
+                                    onLiveData = { secondaryPage = "live" },
+                                    initiallyManage = openWorkspace,
+                                    onManagerOpened = { openWorkspace = false })
+                                AppDestination.PERFORMANCE -> TimeSlipScreen(viewModel,
+                                    onOpenHistory = { select(AppDestination.HISTORY) },
+                                    onSessionActiveChange = { performanceActive = it })
+                                AppDestination.HISTORY -> PerformanceHistoryScreen(viewModel, onStartPerformance = { select(AppDestination.PERFORMANCE) })
+                                AppDestination.GARAGE -> GarageScreen(viewModel,
+                                    onManageVehicles = { secondaryPage = "vehicles" },
+                                    onConnection = { secondaryPage = "connection" },
+                                    onDiagnostics = { secondaryPage = "diagnostics" },
+                                    onLiveData = { secondaryPage = "live" })
+                                AppDestination.SETTINGS -> SettingsScreen(viewModel, onManageDashboards = {
+                                    openWorkspace = true; select(AppDestination.HOME)
+                                })
                             }
                         }
                     }
@@ -385,8 +370,7 @@ fun Dashboard(viewModel: MainViewModel, onLiveData: () -> Unit = {}, initiallyMa
 
     val profileBeingEdited = editingProfile
     when {
-        !workspaceReady -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        managing && profileBeingEdited == null -> WorkspaceManagerScreen(viewModel,
+        managing && workspaceReady && profileBeingEdited == null -> WorkspaceManagerScreen(viewModel,
             onCreate = { editingProfile = DashboardDefaults.newProfile() },
             onEdit = { editingProfile = it }, onClose = { managing = false })
         profileBeingEdited != null -> DashboardEditor(
@@ -398,23 +382,27 @@ fun Dashboard(viewModel: MainViewModel, onLiveData: () -> Unit = {}, initiallyMa
             onCancel = { editingProfile = null },
         )
 
-        dashboards.isEmpty() -> DashboardProfileEmptyState(
-            onCreate = { editingProfile = DashboardDefaults.newProfile() },
-        )
-
         else -> Column(Modifier.fillMaxSize()) {
             if (!preferences.focusMode && !preferences.hudMode) Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("พื้นที่หน้าปัด", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 TextButton(onClick = onLiveData) { Text("ข้อมูลสด") }
-                IconButton(onClick = { managing = true }) { Icon(Icons.Default.DashboardCustomize, contentDescription = "จัดการหน้าปัด") }
+                IconButton(onClick = { managing = true }, enabled = workspaceReady) {
+                    Icon(Icons.Default.DashboardCustomize, contentDescription = "จัดการหน้าปัด")
+                }
             }
-            Box(Modifier.weight(1f)) { DashboardProfilesPager(
-                viewModel = viewModel, pages = dashboards,
-                onEdit = { profile ->
-                    if (storageIssues.any { it.id == profile.id && it.unreadable }) managing = true
-                    else editingProfile = profile
-                }) }
+            if (workspaceReady) {
+                if (dashboards.isEmpty()) {
+                    DashboardProfileEmptyState(onCreate = { editingProfile = DashboardDefaults.newProfile() })
+                } else {
+                    Box(Modifier.weight(1f)) {
+                        DashboardProfilesPager(viewModel = viewModel, pages = dashboards, onEdit = { profile ->
+                            if (storageIssues.any { it.id == profile.id && it.unreadable }) managing = true
+                            else editingProfile = profile
+                        })
+                    }
+                }
+            }
         }
     }
 }

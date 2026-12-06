@@ -18,7 +18,6 @@ data class ShiftLightConfig(
         else thresholdsRpm.count { rpm >= it }
 }
 
-/** Central display gate: missing, unsupported, disconnected and stale readings never retain a value. */
+/** Live gauges show a numeric value only while the ECU reading is fresh. */
 fun displayableReading(reading: VehicleReading?, freshness: DataFreshness): VehicleReading? =
-    reading?.takeIf { it.supported && it.value?.isFinite() == true &&
-        freshness in setOf(DataFreshness.LIVE, DataFreshness.DELAYED) }
+    reading?.takeIf { freshness == DataFreshness.LIVE && it.supported && it.value?.isFinite() == true }
