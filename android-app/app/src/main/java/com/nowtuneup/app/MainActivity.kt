@@ -173,6 +173,13 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
     val useNavigationRail = deviceLayout != ResolvedDeviceLayout.PHONE || configuration.screenWidthDp > configuration.screenHeightDp
     val activity = context as? Activity
 
+    val dashboardDemandVisible = selectedDestination == AppDestination.HOME && secondaryPage == null && editingProfile == null
+    val liveDemandVisible = secondaryPage == AppPage.LIVE && editingProfile == null
+    val demandLandscape = configuration.screenWidthDp > configuration.screenHeightDp
+    LaunchedEffect(viewModel, dashboardDemandVisible, liveDemandVisible, demandLandscape) {
+        viewModel.setTelemetryScreen(dashboardDemandVisible, liveDemandVisible, demandLandscape)
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -550,12 +557,10 @@ private fun DashboardProfilesPager(
     onConnection: () -> Unit,
     onEdit: (DashboardConfig) -> Unit,
 ) {
-    val readings by viewModel.readings.collectAsState()
     val preferences by viewModel.dashboardPreferences.collectAsState()
     val connectionState by viewModel.connection.collectAsState()
     val connectionUi by viewModel.connectionUiState.collectAsState()
     val diagnosticOverview by viewModel.diagnosticOverview.collectAsState()
-    val stats by viewModel.readingStats.collectAsState()
     val alerts by viewModel.activeAlerts.collectAsState()
     val pageIds = remember(pages) { pages.map { it.id } }
     val selectedId = preferences.selectedDashboardId
@@ -591,8 +596,10 @@ private fun DashboardProfilesPager(
             val profile = pages[page]
             DashboardScreen(
                 config = profile,
-                readings = readings,
-                readingStats = stats,
+                readings = emptyList(),
+                readingStats = emptyMap(),
+                readingFlow = viewModel.readings,
+                statsFlow = viewModel.readingStats,
                 preferences = preferences,
                 connectionState = connectionState,
                 dtcCount = diagnosticOverview?.allDtcs?.size,

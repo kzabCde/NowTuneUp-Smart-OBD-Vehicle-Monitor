@@ -69,17 +69,28 @@ jobs:
           BRANCH="release/website-v$RELEASE_VERSION"
           if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
             echo "Website release branch already exists; preserving it."
-            gh pr view "$BRANCH" --json url --jq .url
+            git fetch --no-tags origin "refs/heads/$BRANCH"
+            # Reuse only a branch containing exactly the verified release download facts.
+            # Never overwrite a branch or publish a different APK on a retry.
+            git show FETCH_HEAD:web/lib/local-release.ts > "$RUNNER_TEMP/existing-release.ts"
+            git show FETCH_HEAD:web/public/downloads/NowTuneUp.apk > "$RUNNER_TEMP/existing-release.apk"
+            cmp "$RUNNER_TEMP/existing-release.ts" web/lib/local-release.ts
+            cmp "$RUNNER_TEMP/existing-release.apk" web/public/downloads/NowTuneUp.apk
+          else
+            git switch -c "$BRANCH"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add -f web/public/downloads/NowTuneUp.apk
+            git add web/lib/local-release.ts
+            git diff --cached --quiet && exit 0
+            git commit -m "Publish verified website download for v$RELEASE_VERSION"
+            git push origin "HEAD:refs/heads/$BRANCH"
+          fi
+          existing_pr="$(gh pr list --state open --base main --head "$BRANCH" --json url --jq '.[0].url // empty')"
+          if test -n "$existing_pr"; then
+            echo "$existing_pr"
             exit 0
           fi
-          git switch -c "$BRANCH"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -f web/public/downloads/NowTuneUp.apk
-          git add web/lib/local-release.ts
-          git diff --cached --quiet && exit 0
-          git commit -m "Publish verified website download for v$RELEASE_VERSION"
-          git push origin "HEAD:refs/heads/$BRANCH"
           cat > "$RUNNER_TEMP/website-release-pr.md" <<'BODY'
           Updates the website to the verified, published stable APK. Its package/version,
           signing identity, SHA-256, size, publication timestamp and GitHub URL were
@@ -87,4 +98,8 @@ jobs:
 
           Website typecheck, lint, unit tests and production build passed in this job.
           BODY
-          gh pr create --base main --head "$BRANCH" --title "Release NowTuneUp $RELEASE_VERSION on the website" --body-file "$RUNNER_TEMP/website-release-pr.md"
+          if ! gh pr create --base main --head "$BRANCH" --title "Release NowTuneUp $RELEASE_VERSION on the website" --body-file "$RUNNER_TEMP/website-release-pr.md"; then
+            echo "::error::Verified website branch preserved. PR creation failed; check Actions pull-request permission or open the PR manually."
+            echo "Manual PR: https://github.com/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi

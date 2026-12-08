@@ -133,6 +133,14 @@ class TimeSlipEngine {
         return snapshot()
     }
 
+    fun telemetryInterrupted(): TimeSlipSnapshot {
+        if (status == TimeSlipStatus.ARMED || status == TimeSlipStatus.RUNNING) {
+            droppedSampleCount += 1
+            return invalidate("ข้อมูลความเร็วขาดช่วง ผลทดสอบนี้ไม่ถูกบันทึก")
+        }
+        return snapshot()
+    }
+
     fun connectionLost(): TimeSlipSnapshot {
         if (status == TimeSlipStatus.ARMED || status == TimeSlipStatus.RUNNING) {
             status = TimeSlipStatus.CONNECTION_LOST

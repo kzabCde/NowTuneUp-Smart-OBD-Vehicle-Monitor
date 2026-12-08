@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nowtuneup.app.data.dashboard.DashboardRepository
 import com.nowtuneup.app.data.dashboard.DashboardStorageIssue
-import com.nowtuneup.app.data.dashboard.telemetryPids
+import com.nowtuneup.app.data.dashboard.dashboardPollingDemand
 import com.nowtuneup.app.data.preferences.DashboardWorkspacePreferences
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
@@ -32,10 +32,13 @@ import com.nowtuneup.app.domain.model.DashboardPreferences
 import com.nowtuneup.app.domain.model.DiagnosticOverview
 import com.nowtuneup.app.domain.model.Dtc
 import com.nowtuneup.app.domain.model.ObdTransportType
-import com.nowtuneup.app.domain.model.ReadingStats
 import com.nowtuneup.app.domain.model.RefreshRate
 import com.nowtuneup.app.domain.model.ThemeConfig
 import com.nowtuneup.app.domain.model.VehicleReading
+import com.nowtuneup.app.domain.model.TelemetryFreshness
+import com.nowtuneup.app.domain.model.DataFreshness
+import android.os.SystemClock
+import kotlinx.coroutines.flow.collectLatest
 import com.nowtuneup.app.util.DisplayReadingAdapter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -64,6 +67,7 @@ class MainViewModel @Inject constructor(
     val initialization = session.initialization
     val readings = session.readings
     val adapterHealth = session.adapterHealth
+    val pollingStatistics = session.pollingStatistics
     val vehicleIdentity = session.vehicleIdentity
     val turboQuality = session.turboQuality
     val diagnosticLogs = logger.entries
@@ -96,8 +100,7 @@ class MainViewModel @Inject constructor(
     val diagnosticOverview = _diagnosticOverview.asStateFlow()
     private val _adapterSelfTest = MutableStateFlow<AdapterSelfTestResult?>(null)
     val adapterSelfTest = _adapterSelfTest.asStateFlow()
-    private val _readingStats = MutableStateFlow<Map<Int, ReadingStats>>(emptyMap())
-    val readingStats = _readingStats.asStateFlow()
+    val readingStats = session.readingStats
     private val _activeAlerts = MutableStateFlow<List<DashboardAlert>>(emptyList())
     val activeAlerts = _activeAlerts.asStateFlow()
     private val _alertEvents = MutableSharedFlow<DashboardAlert>(extraBufferCapacity = 8)
@@ -115,7 +118,9 @@ class MainViewModel @Inject constructor(
     private var wasEcuConnected = false
     private var autoConnectAttemptedAddress: String? = null
     private var liveDataVisible = false
-    private var dashboardDemandPids: Set<Int> = emptySet()
+    private var dashboardVisible = false
+    private var dashboardLandscape = false
+    private var appBackgrounded = false
 
     init {
         viewModelScope.launch {
@@ -142,10 +147,16 @@ class MainViewModel @Inject constructor(
                 _dashboardWorkspaceReady.value = true
             }.onFailure { _error.value = "Unable to open the saved dashboard workspace: ${it.message}" }
         }
-        viewModelScope.launch { liveSessions.recording.collect { applyPollingDemand() } }
+        viewModelScope.launch {
+            liveSessions.recording.map { it.active }.collect { active ->
+                applyPollingDemand()
+                if (appBackgrounded && !dashboardPreferences.value.continuousMonitoring && !active) session.pause()
+            }
+        }
         viewModelScope.launch {
             dashboardPreferences.collect { preferences ->
                 session.setRefreshInterval(preferences.refreshRate.intervalMillis)
+                session.setFreshnessPreferences(preferences)
                 logger.setEnabled(preferences.diagnosticLogging)
                 if (
                     connection.value == ConnectionState.DISCONNECTED &&
@@ -175,19 +186,21 @@ class MainViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            combine(dashboards, dashboardPreferences) { profiles, preferences ->
-                val selected = profiles.firstOrNull { it.id == preferences.selectedDashboardId }
-                selected?.telemetryPids().orEmpty()
-            }.collect { pids ->
-                dashboardDemandPids = pids
-                applyPollingDemand()
-            }
+            combine(dashboards, dashboardPreferences) { _, _ -> Unit }
+                .collect { applyPollingDemand() }
         }
         viewModelScope.launch {
-            combine(readings, connection) { values, state -> values to state }.collect { (current, state) ->
-                liveSessions.ingest(current, state == ConnectionState.CONNECTED)
-                updateStats(current)
-                evaluateAlerts(current)
+            combine(readings, connection, dashboardPreferences, dashboards) { values, state, preferences, _ ->
+                Triple(values, state, preferences)
+            }.collectLatest { (current, state, preferences) ->
+                // Clear expired alerts even when no ECU response arrives.
+                while (true) {
+                    val now = System.currentTimeMillis()
+                    val elapsed = SystemClock.elapsedRealtimeNanos()
+                    evaluateAlerts(current, now, elapsed)
+                    val next = TelemetryFreshness.nextExpirationDelay(current, state, now, preferences, elapsed) ?: break
+                    delay(next)
+                }
             }
         }
         viewModelScope.launch {
@@ -207,9 +220,29 @@ class MainViewModel @Inject constructor(
     }
 
     private fun applyPollingDemand() {
-        session.setRequestedPids(if (liveDataVisible || liveSessions.recording.value.active) null else dashboardDemandPids)
+        val preferences = dashboardPreferences.value
+        val selected = dashboards.value.firstOrNull { it.id == preferences.selectedDashboardId }
+        session.setRequestedPids(
+            dashboardPollingDemand(
+                profile = selected,
+                dashboardVisible = dashboardVisible && !appBackgrounded ||
+                    appBackgrounded && preferences.continuousMonitoring,
+                landscape = dashboardLandscape,
+                liveDataVisible = liveDataVisible && !appBackgrounded,
+                recording = liveSessions.recording.value.active,
+            ),
+        )
     }
 
+    /** The navigation owner supplies the target route, never an outgoing animation's disposal. */
+    fun setTelemetryScreen(dashboard: Boolean, live: Boolean, landscape: Boolean) {
+        dashboardVisible = dashboard
+        liveDataVisible = live
+        dashboardLandscape = landscape
+        applyPollingDemand()
+    }
+
+    // Retain the existing entry point for isolated callers; the app shell owns route demand.
     fun setLiveDataVisible(visible: Boolean) {
         liveDataVisible = visible
         applyPollingDemand()
@@ -337,10 +370,16 @@ class MainViewModel @Inject constructor(
     fun resume() = session.startPolling()
 
     fun onAppBackgrounded() {
-        if (!dashboardPreferences.value.continuousMonitoring) session.pause()
+        session.setTimeSlipForeground(false)
+        appBackgrounded = true
+        applyPollingDemand()
+        if (!dashboardPreferences.value.continuousMonitoring && !liveSessions.recording.value.active) session.pause()
     }
 
     fun onAppForegrounded() {
+        session.setTimeSlipForeground(true)
+        appBackgrounded = false
+        applyPollingDemand()
         if (connection.value == ConnectionState.CONNECTED) session.startPolling()
     }
 
@@ -503,7 +542,7 @@ class MainViewModel @Inject constructor(
     }
 
     fun resetReadingStats() {
-        _readingStats.value = emptyMap()
+        session.resetReadingStats()
     }
 
     /** Full read-only vehicle health scan: Stored/Pending/Permanent DTC, readiness, freeze frame and VIN. */
@@ -542,41 +581,25 @@ class MainViewModel @Inject constructor(
     fun exportDiagnosticLogs(): String = session.diagnosticReport()
     fun exportLastSessionReport(): String = session.lastSessionReport()
 
-    private fun updateStats(current: List<VehicleReading>) {
-        val next = _readingStats.value.toMutableMap()
-        current.forEach { reading ->
-            val value = reading.value ?: return@forEach
-            if (!reading.supported || !value.isFinite() || connection.value != ConnectionState.CONNECTED ||
-                System.currentTimeMillis() - reading.updatedAt !in 0..dashboardPreferences.value.staleAfterMillis) return@forEach
-            val previous = next[reading.pid]
-            next[reading.pid] = ReadingStats(
-                minimum = previous?.minimum?.let { minOf(it, value) } ?: value,
-                maximum = previous?.maximum?.let { maxOf(it, value) } ?: value,
-                peak = null,
-                updatedAt = reading.updatedAt,
-            )
-        }
-        _readingStats.value = next
-    }
-
-    private fun evaluateAlerts(current: List<VehicleReading>) {
+    private fun evaluateAlerts(current: List<VehicleReading>, now: Long, elapsed: Long) {
         val preferences = dashboardPreferences.value
-        val selected = dashboards.value.firstOrNull { it.id == preferences.selectedDashboardId } ?: return
+        val selected = dashboards.value.firstOrNull { it.id == preferences.selectedDashboardId }
+        if (selected == null) {
+            previousAlertSeverity.clear()
+            _activeAlerts.value = emptyList()
+            return
+        }
         val widgets = (selected.portrait.widgets + selected.landscape.widgets).distinctBy { it.id }
         val readingsByPid = current.associateBy { it.pid }
-        val now = System.currentTimeMillis()
         val alerts = mutableListOf<DashboardAlert>()
 
         widgets.forEach { widget ->
             val nativeReading = readingsByPid[widget.pid]
             val displayReading = DisplayReadingAdapter.reading(nativeReading, widget.unit)
             val value = displayReading?.value
-            val fresh = (
-                connection.value == ConnectionState.CONNECTED && nativeReading != null &&
-                    nativeReading.supported && value?.isFinite() == true &&
-                    now - nativeReading.updatedAt in 0..preferences.staleAfterMillis
-                )
-            if (!fresh) {
+            if (value == null || !value.isFinite() ||
+                TelemetryFreshness.classify(nativeReading, connection.value, now, preferences, elapsed) != DataFreshness.LIVE
+            ) {
                 previousAlertSeverity[widget.id] = AlertSeverity.NORMAL
                 return@forEach
             }

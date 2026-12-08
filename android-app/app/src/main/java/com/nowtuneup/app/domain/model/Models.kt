@@ -89,6 +89,8 @@ data class VehicleReading(
     val minimum: Double? = null,
     val maximum: Double? = null,
     val sourceTimeNanos: Long? = null,
+    val expectedIntervalMillis: Long? = null,
+    val freshnessSources: List<TelemetryFreshnessSource> = emptyList(),
 )
 
 data class Dtc(

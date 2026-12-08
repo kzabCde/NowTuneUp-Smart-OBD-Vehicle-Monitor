@@ -1,5 +1,6 @@
 package com.nowtuneup.app.ui
 
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -9,36 +10,28 @@ import androidx.compose.runtime.setValue
 import com.nowtuneup.app.domain.model.ConnectionState
 import com.nowtuneup.app.domain.model.DashboardPreferences
 import com.nowtuneup.app.domain.model.DataFreshness
+import com.nowtuneup.app.domain.model.TelemetryFreshness
 import com.nowtuneup.app.domain.model.VehicleReading
 import kotlinx.coroutines.delay
+
+internal data class LiveReadingClock(val wallMillis: Long, val elapsedNanos: Long)
 
 @Composable
 internal fun liveReadingTimeMillis(
     readings: List<VehicleReading>,
     connectionState: ConnectionState,
     preferences: DashboardPreferences,
-): Long {
+): LiveReadingClock {
     var expirationCount by remember { mutableIntStateOf(0) }
-    val liveWindow = preferences.delayedAfterMillis
-    val staleWindow = preferences.staleAfterMillis
-    val now = remember(readings, connectionState, expirationCount, liveWindow, staleWindow) {
-        System.currentTimeMillis()
+    val now = remember(readings, connectionState, expirationCount, preferences.delayedAfterMillis, preferences.staleAfterMillis) {
+        LiveReadingClock(System.currentTimeMillis(), SystemClock.elapsedRealtimeNanos())
     }
-    val nextExpiration = if (connectionState == ConnectionState.CONNECTED) {
-        readings.asSequence()
-            .filter { it.supported && it.value?.isFinite() == true }
-            .flatMap { sequenceOf(it.updatedAt + liveWindow + 1, it.updatedAt + staleWindow + 1) }
-            .filter { it > now }
-            .minOrNull()
-    } else null
-    // Incoming readings update the clock immediately. The timer only expires silent readings.
-    LaunchedEffect(nextExpiration) {
-        if (nextExpiration != null) {
-            var remainingMillis = nextExpiration - System.currentTimeMillis()
-            while (remainingMillis > 0L) {
-                delay(remainingMillis)
-                remainingMillis = nextExpiration - System.currentTimeMillis()
-            }
+    val next = TelemetryFreshness.nextExpirationDelay(readings, connectionState, now.wallMillis, preferences, now.elapsedNanos)
+    // Key by the observation clock, not relative delay alone: a new sample can have the same window.
+    LaunchedEffect(now, next) {
+        if (next != null) {
+            val spent = ((SystemClock.elapsedRealtimeNanos() - now.elapsedNanos) / 1_000_000L).coerceAtLeast(0L)
+            delay((next - spent).coerceAtLeast(0L))
             expirationCount++
         }
     }
@@ -50,19 +43,11 @@ internal fun readingFreshness(
     connectionState: ConnectionState,
     now: Long,
     preferences: DashboardPreferences,
-): DataFreshness {
-    when (connectionState) {
-        ConnectionState.CONNECTED -> Unit
-        ConnectionState.CONNECTING, ConnectionState.INITIALIZING, ConnectionState.DEVICE_DETECTED -> return DataFreshness.RECONNECTING
-        else -> return DataFreshness.NO_DATA
-    }
-    if (reading == null) return DataFreshness.NO_DATA
-    if (!reading.supported) return DataFreshness.UNSUPPORTED
-    if (reading.value?.isFinite() != true) return DataFreshness.NO_DATA
-    val age = (now - reading.updatedAt).coerceAtLeast(0L)
-    return when {
-        age <= preferences.delayedAfterMillis -> DataFreshness.LIVE
-        age <= preferences.staleAfterMillis -> DataFreshness.DELAYED
-        else -> DataFreshness.STALE
-    }
-}
+): DataFreshness = TelemetryFreshness.classify(reading, connectionState, now, preferences)
+
+internal fun readingFreshness(
+    reading: VehicleReading?,
+    connectionState: ConnectionState,
+    now: LiveReadingClock,
+    preferences: DashboardPreferences,
+): DataFreshness = TelemetryFreshness.classify(reading, connectionState, now.wallMillis, preferences, now.elapsedNanos)

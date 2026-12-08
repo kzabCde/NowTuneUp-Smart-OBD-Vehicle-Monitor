@@ -8,6 +8,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,6 +82,7 @@ class LiveSessionRepository @Inject constructor(
     private val directory = java.io.File(context.filesDir, "telemetry-v1").apply { mkdirs() }
     private val ioScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val storageLock = Any()
+    private var chartPublishJob: Job? = null
     private val liveBuffer = TelemetryBuffer(1200)
     private val rawBuffer = TelemetryBuffer(rolling = false)
     private var recordingId = ""
@@ -95,6 +98,7 @@ class LiveSessionRepository @Inject constructor(
     private val _history = MutableStateFlow(readHistory())
     val history: StateFlow<List<LiveSessionSummary>> = _history.asStateFlow()
 
+    @Synchronized
     fun start(nowMillis: Long = System.currentTimeMillis(), source: String = "OBD") {
         if (_recording.value.active) return
         dataSource = source
@@ -106,14 +110,16 @@ class LiveSessionRepository @Inject constructor(
         _recording.value = LiveRecordingState(active = true, startedAtMillis = nowMillis)
     }
 
+    @Synchronized
     fun ingest(readings: List<VehicleReading>, connected: Boolean = true) {
         val nowNanos = android.os.SystemClock.elapsedRealtimeNanos()
         val nowMillis = System.currentTimeMillis()
         val liveUpdates = liveBuffer.accept(readings, connected, nowNanos, nowMillis, "live")
-        if (liveUpdates.isNotEmpty()) _samples.value = liveBuffer.snapshot()
+        if (liveUpdates.isNotEmpty()) scheduleChartSnapshot()
         val state = _recording.value
         if (!state.active) return
-        val updates = rawBuffer.accept(readings.filter { (it.sourceTimeNanos ?: 0L) >= startedNanos }, connected, nowNanos, nowMillis, recordingId)
+        val eligible = if (connected) readings.filter { (it.sourceTimeNanos ?: 0L) >= startedNanos } else readings
+        val updates = rawBuffer.accept(eligible, connected, nowNanos, nowMillis, recordingId)
         updates.filter { it.quality == SampleQuality.VALID }.forEach { sample ->
             val value = sample.value ?: return@forEach
             val existing = accumulators[sample.pid]
@@ -128,6 +134,19 @@ class LiveSessionRepository @Inject constructor(
         }
     }
 
+    // Only the chart snapshot is coalesced. Raw buffers and counters retain every accepted sample.
+    private fun scheduleChartSnapshot() {
+        if (chartPublishJob?.isActive == true) return
+        chartPublishJob = ioScope.launch {
+            delay(100L)
+            synchronized(this@LiveSessionRepository) {
+                _samples.value = liveBuffer.snapshot()
+                chartPublishJob = null
+            }
+        }
+    }
+
+    @Synchronized
     fun stop(nowMillis: Long = System.currentTimeMillis(), reason: String = "Stopped by user"): LiveSessionSummary? {
         val state = _recording.value
         if (!state.active) return null
@@ -165,6 +184,7 @@ class LiveSessionRepository @Inject constructor(
         return summary
     }
 
+    @Synchronized
     fun cancel() {
         accumulators.clear()
         _recording.value = LiveRecordingState()

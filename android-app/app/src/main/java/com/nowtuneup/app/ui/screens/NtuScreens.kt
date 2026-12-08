@@ -40,7 +40,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -49,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.nowtuneup.app.ui.connection.ConnectionHealthPanel
+import com.nowtuneup.app.ui.connection.PollingStatisticsPanel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -99,13 +99,6 @@ fun LiveDataScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit) {
     val nowMillis = liveReadingTimeMillis(readings, connectionState, preferences)
     val ecuConnected = connectionState == ConnectionState.CONNECTED && connectionUi.initialization.ecuConnected
 
-    DisposableEffect(Unit) {
-        viewModel.setLiveDataVisible(true)
-        onDispose {
-            viewModel.setLiveDataVisible(false)
-        }
-    }
-
     val visibleReadings = remember(readings, query, showUnsupported) {
         readings.filter { (it.supported || showUnsupported) && (query.isBlank() || it.name.contains(query, ignoreCase = true)) }
             .sortedBy { it.name }
@@ -130,6 +123,10 @@ fun LiveDataScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit) {
             com.nowtuneup.app.feature.live.TelemetryPanel(liveRepository, telemetrySamples, connectionState == ConnectionState.CONNECTED, connectionUi.transportType.name)
         }
         if (ecuConnected) {
+            item {
+                val polling by viewModel.pollingStatistics.collectAsState()
+                PollingStatisticsPanel(polling, ecuConnected, connectionUi.transportType == ObdTransportType.MOCK)
+            }
             item {
                 OutlinedTextField(
                     value = query,

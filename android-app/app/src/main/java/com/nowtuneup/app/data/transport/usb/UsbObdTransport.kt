@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
@@ -17,6 +18,8 @@ import java.io.ByteArrayOutputStream
 import javax.inject.Inject
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -97,17 +100,39 @@ class UsbObdTransport @Inject constructor(@ApplicationContext private val contex
     override suspend fun readUntilPrompt(timeoutMillis: Long): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val output = ByteArrayOutputStream()
-            val startedAt = System.currentTimeMillis()
-            while (System.currentTimeMillis() - startedAt < timeoutMillis) {
-                val buffer = ByteArray(256)
-                val count = port?.read(buffer, 200) ?: error("USB disconnected")
+            val startedAt = SystemClock.elapsedRealtime()
+            val buffer = ByteArray(256)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val remaining = timeoutMillis - (SystemClock.elapsedRealtime() - startedAt)
+                if (remaining <= 0) break
+                val count = port?.read(buffer, minOf(200L, remaining).toInt()) ?: error("USB disconnected")
                 if (count > 0) {
-                    output.write(buffer, 0, count)
-                    if (buffer.take(count).contains('>'.code.toByte())) return@runCatching output.toString(Charsets.US_ASCII.name())
+                    val prompt = (0 until count).firstOrNull { buffer[it] == '>'.code.toByte() }
+                    val length = if (prompt == null) count else prompt + 1
+                    check(output.size() + length <= 65_536) { "ELM327 response buffer exceeded safe limit" }
+                    output.write(buffer, 0, length)
+                    if (prompt != null) return@runCatching output.toString(Charsets.US_ASCII.name())
                 }
             }
-            error("Timed out waiting for ELM327 prompt")
+            error("ELM327 prompt timeout")
         }
+    }
+
+    /** Bounded drain before another command can reuse a timed-out USB stream. */
+    override suspend fun recoverAfterTimeout() = withContext(Dispatchers.IO) {
+        val active = port ?: return@withContext
+        val buffer = ByteArray(256)
+        val started = SystemClock.elapsedRealtime()
+        var quietSince = started
+        while (SystemClock.elapsedRealtime() - started < 900L) {
+            currentCoroutineContext().ensureActive()
+            val count = active.read(buffer, 30)
+            val now = SystemClock.elapsedRealtime()
+            if (count > 0) quietSince = now
+            else if (now - quietSince >= 180L) return@withContext
+        }
+        error("USB command stream did not become quiet after timeout")
     }
 
     @Suppress("DEPRECATION")

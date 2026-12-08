@@ -36,3 +36,9 @@ Manual recovery: run the website sync workflow from the release ref with its
 published version input. Existing release branches/assets are preserved. The
 synchronizer refuses drafts, prereleases, mismatched signing identities,
 untrusted download URLs and mismatched artifact sizes/checksums.
+
+## v1.19.5 release gate
+
+PR #56 must pass Android CI (debug/release unit tests, lint, debug/release build and instrumentation APK), Android UI instrumentation, web and quality checks before merge. Real USB and Bluetooth Classic validation and closed-course Time Slip comparison remain required. No tag or publish branch before approval. Retain current v1.19.4 website APK/metadata until a signed v1.19.5 release is verified.
+
+The v1.19.4 website sync failed at `gh pr create`: GitHub Actions was not permitted to create or approve pull requests. Repository owner must check Settings > Actions > General > Workflow permissions > Allow GitHub Actions to create and approve pull requests (subject to organization policy), or manually open a PR from the verified `release/website-vX.Y.Z` branch. Do not grant broader token permissions or push directly to main. Retry now verifies the existing branch APK/metadata byte-for-byte and opens a missing PR; a mismatch fails closed. A release branch with an already merged change should not be re-published. No permission change was performed.

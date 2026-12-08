@@ -71,6 +71,7 @@ class ObdTransportManager @Inject constructor(
     override suspend fun disconnect() = active().disconnect()
     override suspend fun write(command: String): Result<Unit> = active().write(command)
     override suspend fun readUntilPrompt(timeoutMillis: Long): Result<String> = active().readUntilPrompt(timeoutMillis)
+    override suspend fun recoverAfterTimeout() = active().recoverAfterTimeout()
 
     private fun active(): ObdTransport = when (selectedType.value) {
         ObdTransportType.USB -> usb
