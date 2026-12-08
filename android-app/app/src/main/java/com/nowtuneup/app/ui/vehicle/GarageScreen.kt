@@ -21,6 +21,8 @@ import com.nowtuneup.app.presentation.dashboard.MainViewModel
 import com.nowtuneup.app.ui.components.NtuPanel
 import com.nowtuneup.app.ui.components.NtuScreenHeader
 import com.nowtuneup.app.ui.connection.ConnectionHealthPanel
+import com.nowtuneup.app.ui.connection.PollingStatisticsPanel
+import com.nowtuneup.app.data.obd.session.PollingStatistics
 
 @Composable
 fun GarageScreen(
@@ -34,8 +36,9 @@ fun GarageScreen(
     val profiles by repository.profiles.collectAsState()
     val connection by viewModel.connectionUiState.collectAsState()
     val health by viewModel.adapterHealth.collectAsState()
+    val polling by viewModel.pollingStatistics.collectAsState()
     GarageContent(profiles.firstOrNull { it.isActive }, profiles.size, connection, health,
-        onManageVehicles, onConnection, onDiagnostics, onLiveData)
+        onManageVehicles, onConnection, onDiagnostics, onLiveData, polling)
 }
 
 @Composable
@@ -48,6 +51,7 @@ fun GarageContent(
     onConnection: () -> Unit,
     onDiagnostics: () -> Unit,
     onLiveData: () -> Unit,
+    polling: PollingStatistics? = null,
 ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item { NtuScreenHeader("Garage · รถของฉัน", "รถ การเชื่อมต่อ และผลตรวจที่เก็บในอุปกรณ์", eyebrow = "VEHICLE WORKSPACE") }
@@ -73,6 +77,7 @@ fun GarageContent(
         item { GarageAction("ตรวจสุขภาพรถ", "อ่าน DTC, Readiness และข้อมูลอะแดปเตอร์", Icons.Default.MonitorHeart, onDiagnostics) }
         item { GarageAction("ข้อมูลสดและการบันทึก", "ดูค่าที่รองรับ ตรวจจังหวะข้อมูล และส่งออก CSV", Icons.Default.QueryStats, onLiveData) }
         item { ConnectionHealthPanel(health, connection.phase == ConnectionPhase.CONNECTED) }
+        if (polling != null) item { PollingStatisticsPanel(polling, connection.phase == ConnectionPhase.CONNECTED, connection.transportType == ObdTransportType.MOCK) }
         item { Text("โปรไฟล์รถและผลตรวจเป็นข้อมูลในอุปกรณ์ ไม่มีบัญชีหรือ cloud ที่จำเป็นต่อการอ่านรถ",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }

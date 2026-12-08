@@ -67,6 +67,7 @@ class MainViewModel @Inject constructor(
     val initialization = session.initialization
     val readings = session.readings
     val adapterHealth = session.adapterHealth
+    val pollingStatistics = session.pollingStatistics
     val vehicleIdentity = session.vehicleIdentity
     val turboQuality = session.turboQuality
     val diagnosticLogs = logger.entries

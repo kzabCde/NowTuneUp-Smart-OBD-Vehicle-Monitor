@@ -3,6 +3,7 @@ package com.nowtuneup.app.data.obd.session
 import android.os.SystemClock
 import com.nowtuneup.app.data.logging.DiagnosticLogger
 import com.nowtuneup.app.data.obd.elm.Elm327Client
+import com.nowtuneup.app.data.obd.command.CommandOutcome
 import com.nowtuneup.app.data.obd.elm.toObdError
 import com.nowtuneup.app.data.obd.parser.ObdResponseParser
 import com.nowtuneup.app.data.obd.pid.DerivedPids
@@ -87,6 +88,9 @@ class ObdSessionManager @Inject constructor(
     val performanceSampling: StateFlow<Boolean> = _performanceSampling.asStateFlow()
     private val _adapterHealth = MutableStateFlow(AdapterHealthState())
     val adapterHealth: StateFlow<AdapterHealthState> = _adapterHealth.asStateFlow()
+    private val pollingMetrics = PollingStatisticsTracker()
+    private val _pollingStatistics = MutableStateFlow(PollingStatistics())
+    val pollingStatistics = _pollingStatistics.asStateFlow()
     private val _vehicleIdentity = MutableStateFlow(VehicleIdentity())
     val vehicleIdentity: StateFlow<VehicleIdentity> = _vehicleIdentity.asStateFlow()
     private val _turboQuality = MutableStateFlow(TurboDataQuality.STALE)
@@ -118,6 +122,8 @@ class ObdSessionManager @Inject constructor(
         scope.launch {
             connectionState.collect { state ->
                 if (state != ConnectionState.CONNECTED) {
+                    pollingMetrics.policy(emptySet(), false, SystemClock.elapsedRealtime())
+                    _pollingStatistics.value = pollingMetrics.snapshot(SystemClock.elapsedRealtime(), false)
                     synchronized(timeSlipLock) {
                         timeSlip.connectionLost()
                         syncPerformanceMode()
@@ -125,6 +131,12 @@ class ObdSessionManager @Inject constructor(
                     }
                     liveSessions.ingest(_readings.value, connected = false)
                 }
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                _pollingStatistics.value = pollingMetrics.snapshot(SystemClock.elapsedRealtime(), connectionState.value == ConnectionState.CONNECTED)
+                delay(1000L)
             }
         }
         scope.launch {
@@ -154,6 +166,8 @@ class ObdSessionManager @Inject constructor(
         latestRpm = null
         latestRpmAtMillis = 0L
         healthTracker.reset()
+        pollingMetrics.reset()
+        _pollingStatistics.value = PollingStatistics()
         _adapterHealth.value = healthTracker.snapshot()
         elm327.resetInitializationState()
         transport.connect().onFailure { return Result.failure(it) }
@@ -267,26 +281,35 @@ class ObdSessionManager @Inject constructor(
                         intervals.reset()
                         performanceMode = performance
                     }
+                    val metricPids = if (performance) pollablePids.intersect(setOf(VEHICLE_SPEED_PID, ENGINE_RPM_PID)) else activePhysical
+                    pollingMetrics.policy(metricPids, performance, SystemClock.elapsedRealtime())
                     val slot = if (performance) synchronized(timeSlipLock) { performanceSchedule.next(_supportedPids.value) } else standardScheduler.next()
                     if (slot == null) {
                         delay(120L)
                         continue
                     }
 
+                    pollingMetrics.slotStarted(slot.pid, SystemClock.elapsedRealtime())
                     val commandSentAtNanos = SystemClock.elapsedRealtimeNanos()
                     var hardFailure: Throwable? = null
                     var commandSucceeded = false
+                    var lastOutcome: CommandOutcome? = null
 
                     try {
                         elm327.requestPid(
                             pid = slot.pid,
                             timeoutMillis = timeoutFor(slot.group),
                             retryLimit = 0,
+                            onAttempt = { attempt ->
+                                lastOutcome = attempt.outcome
+                                pollingMetrics.attempt(slot.pid, attempt, SystemClock.elapsedRealtime())
+                            },
                         ).onSuccess { reading ->
                             val value = reading.value?.takeIf { it.isFinite() } ?: return@onSuccess
                             val responseReceivedAtNanos = SystemClock.elapsedRealtimeNanos()
                             val latencyMillis = ((responseReceivedAtNanos - commandSentAtNanos) / 1_000_000L).coerceAtLeast(0L)
                             commandSucceeded = true
+                            pollingMetrics.parsed(reading.pid, SystemClock.elapsedRealtime())
                             consecutiveHealthFailures = 0
                             failedSoftRecoveries = 0
                             successfulCommands += 1
@@ -329,6 +352,7 @@ class ObdSessionManager @Inject constructor(
                     }
 
                     if (!commandSucceeded) {
+                        if (lastOutcome == CommandOutcome.RESPONSE) pollingMetrics.parseError()
                         intervals.reset()
                         invalidateFailedReading(slot.pid)
                     }
@@ -371,6 +395,7 @@ class ObdSessionManager @Inject constructor(
                         succeeded = commandSucceeded,
                     )
                     if (remaining > 0) delay(remaining)
+                    pollingMetrics.slotFinished(SystemClock.elapsedRealtime())
 
                     if (commandSucceeded && successfulCommands % HEALTH_LOG_EVERY_COMMANDS == 0L) {
                         val health = _adapterHealth.value
@@ -391,6 +416,8 @@ class ObdSessionManager @Inject constructor(
             } catch (unexpected: Throwable) {
                 logger.error("Polling", "Realtime loop stopped unexpectedly", unexpected)
             } finally {
+                pollingMetrics.policy(emptySet(), false, SystemClock.elapsedRealtime())
+                _pollingStatistics.value = pollingMetrics.snapshot(SystemClock.elapsedRealtime(), connectionState.value == ConnectionState.CONNECTED)
                 logger.info("Polling", "Realtime polling stopped")
             }
         }
@@ -623,6 +650,7 @@ class ObdSessionManager @Inject constructor(
         appendLine("Success rate: ${"%.1f".format(health.successRate * 100.0)} %")
         appendLine("Command rate: ${"%.2f".format(health.commandsPerSecond)} commands/s")
         appendLine("Soft recoveries: ${health.softRecoveries}")
+        appendLine("Measured polling (Mode 01 only): ${pollingMetrics.snapshot(SystemClock.elapsedRealtime(), connectionState.value == ConnectionState.CONNECTED)}")
         appendLine("Turbo quality: ${_turboQuality.value}")
         appendLine("Time Slip sampling: ${_performanceSampling.value}")
         appendLine("Speed supported: ${readiness.supported}")

@@ -3,6 +3,7 @@ package com.nowtuneup.app.data.obd.elm
 import com.nowtuneup.app.data.logging.DiagnosticLogger
 import com.nowtuneup.app.data.obd.command.ObdCommandQueue
 import com.nowtuneup.app.data.obd.command.ObdRequest
+import com.nowtuneup.app.data.obd.command.CommandAttempt
 import com.nowtuneup.app.data.obd.parser.DtcParser
 import com.nowtuneup.app.data.obd.parser.FreezeFrameParser
 import com.nowtuneup.app.data.obd.parser.Mode06Parser
@@ -97,10 +98,11 @@ class Elm327Client @Inject constructor(
         command: String,
         timeoutMillis: Long = 2_000L,
         retryLimit: Int = 1,
+        onAttempt: ((CommandAttempt) -> Unit)? = null,
     ): Result<Elm327TextResponse> {
         val normalizedCommand = command.trim().uppercase()
         val startedAt = System.currentTimeMillis()
-        return queue.execute(ObdRequest(normalizedCommand, timeoutMillis, retryLimit))
+        return queue.execute(ObdRequest(normalizedCommand, timeoutMillis, retryLimit, onAttempt))
             .mapCatching { raw ->
                 val interpreted = Elm327ResponseInterpreter.requireSuccess(raw, normalizedCommand).getOrThrow()
                 logger.debug("ELM327", "$normalizedCommand duration=${System.currentTimeMillis() - startedAt}ms")
@@ -112,9 +114,10 @@ class Elm327Client @Inject constructor(
         pid: Int,
         timeoutMillis: Long = LIVE_PID_TIMEOUT_MILLIS,
         retryLimit: Int = 0,
+        onAttempt: ((CommandAttempt) -> Unit)? = null,
     ): Result<VehicleReading> {
         val command = "01%02X".format(pid)
-        return executeCommand(command, timeoutMillis, retryLimit).mapCatching { response ->
+        return executeCommand(command, timeoutMillis, retryLimit, onAttempt).mapCatching { response ->
             val value = ObdResponseParser.parseMode1(response.raw, pid, command).getOrThrow()
             val definition = com.nowtuneup.app.data.obd.pid.StandardPids.find(pid)
                 ?: error("Unsupported PID 0x%02X".format(pid))

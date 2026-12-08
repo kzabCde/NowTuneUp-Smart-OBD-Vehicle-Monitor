@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.nowtuneup.app.ui.connection.ConnectionHealthPanel
+import com.nowtuneup.app.ui.connection.PollingStatisticsPanel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -122,6 +123,10 @@ fun LiveDataScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit) {
             com.nowtuneup.app.feature.live.TelemetryPanel(liveRepository, telemetrySamples, connectionState == ConnectionState.CONNECTED, connectionUi.transportType.name)
         }
         if (ecuConnected) {
+            item {
+                val polling by viewModel.pollingStatistics.collectAsState()
+                PollingStatisticsPanel(polling, ecuConnected, connectionUi.transportType == ObdTransportType.MOCK)
+            }
             item {
                 OutlinedTextField(
                     value = query,

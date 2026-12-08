@@ -36,7 +36,7 @@ class MonitoringService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
-            session.setPerformanceSampling(false)
+            session.cancelTimeSlip()
             session.pause()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -73,7 +73,7 @@ class MonitoringService : Service() {
     }
 
     override fun onDestroy() {
-        session.setPerformanceSampling(false)
+        session.cancelTimeSlip()
         session.pause()
         super.onDestroy()
     }
