@@ -61,6 +61,7 @@ import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 
@@ -375,10 +376,12 @@ class DashboardUiTest {
         val readouts = compose.onAllNodesWithTag("gauge-number", useUnmergedTree = true)
         fun assertReading(precision: Int, reading: Double?) = List(6) { index ->
             val expected = reading?.let { String.format(Locale.getDefault(), "%.${precision}f", it) } ?: "—"
-            val layout = readouts[index].textLayout()
-            assertEquals(expected, layout.layoutInput.text.text)
-            assertEquals(1, layout.lineCount)
-            assertFalse("Gauge $index clips $expected", layout.hasVisualOverflow)
+            val readout = readouts[index]
+            val layout = readout.textLayout()
+            val context = "Gauge $index at precision $precision for $reading"
+            assertEquals("$context changed the formatted value", expected, layout.layoutInput.text.text)
+            assertEquals("$context wrapped the numeric readout", 1, layout.lineCount)
+            layout.assertNoVisualOverflow(readout, "$context clips $expected")
             layout.layoutInput.style.fontSize
         }
 
@@ -390,7 +393,7 @@ class DashboardUiTest {
             val baseline = assertReading(precision, readings.first())
             for (sample in readings.drop(1)) {
                 compose.runOnIdle { value.value = sample }
-                assertEquals("Size changed for $sample", baseline, assertReading(precision, sample))
+                assertEquals("The six fitted sizes changed for $sample at precision $precision", baseline, assertReading(precision, sample))
             }
         }
 
@@ -428,8 +431,8 @@ class DashboardUiTest {
             val panel = hasAnyAncestor(hasTestTag("typography-${type.name}"))
             val readout = compose.onNode(hasTestTag("gauge-number") and panel, useUnmergedTree = true)
             val layout = readout.textLayout()
-            assertEquals(String.format(Locale.getDefault(), "%.0f", 73.0), layout.layoutInput.text.text)
-            assertFalse(layout.hasVisualOverflow)
+            assertEquals("$type number changed format", String.format(Locale.getDefault(), "%.0f", 73.0), layout.layoutInput.text.text)
+            layout.assertNoVisualOverflow(readout, "$type number clips")
             val numericBounds = readout.fetchSemanticsNode().boundsInRoot
             for (label in listOf(speed.title, "km/h")) {
                 val labelBounds = compose.onNode(hasText(label) and panel, useUnmergedTree = true)
@@ -437,8 +440,8 @@ class DashboardUiTest {
                 assertFalse("The $type number overlaps $label", numericBounds.overlaps(labelBounds))
             }
             layout.layoutInput.style.also {
-                assertEquals(family, it.fontFamily)
-                assertEquals(weight, it.fontWeight)
+                assertEquals("$type did not apply the global font", family, it.fontFamily)
+                assertEquals("$type did not apply the global weight", weight, it.fontWeight)
             }
         }
 
@@ -454,10 +457,12 @@ class DashboardUiTest {
         compose.runOnIdle { appearance.value = appearance.value.copy(numberScalePercent = 140) }
         val enlarged = styles(FontFamily.Serif, FontWeight.Normal)
 
-        assertTrue(enlarged[0].fontSize.value >= compact[0].fontSize.value)
-        assertTrue(enlarged[1].fontSize.value > compact[1].fontSize.value)
-        assertEquals(labelSizes, titleSizes())
-        assertEquals(bounds, panels.map { it.fetchSemanticsNode().boundsInRoot })
+        assertTrue("The dial number shrank from ${compact[0].fontSize} to ${enlarged[0].fontSize}",
+            enlarged[0].fontSize.value >= compact[0].fontSize.value)
+        assertTrue("The roomy Digital number did not grow from ${compact[1].fontSize} to ${enlarged[1].fontSize}",
+            enlarged[1].fontSize.value > compact[1].fontSize.value)
+        assertEquals("Number scale changed gauge titles", labelSizes, titleSizes())
+        assertEquals("Number scale changed widget bounds", bounds, panels.map { it.fetchSemanticsNode().boundsInRoot })
     }
 
     @Test fun bothGaugeStylesUseTheFreshRpmSourceForTheirIntegratedShiftLights() {
@@ -552,11 +557,20 @@ class DashboardUiTest {
     private fun SemanticsNodeInteraction.textLayout(): TextLayoutResult {
         val layouts = mutableListOf<TextLayoutResult>()
         assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action ->
-            assertTrue(action(layouts))
+            assertTrue("The displayed text did not expose its layout", action(layouts))
         }
         return layouts.single()
     }
 
     private fun SemanticsNodeInteraction.assertTextColor(expected: Color) =
         assertEquals(expected, textLayout().layoutInput.style.color)
+
+    private fun TextLayoutResult.assertNoVisualOverflow(readout: SemanticsNodeInteraction, context: String) {
+        if (!hasVisualOverflow) return
+        fail("$context. bounds=${readout.fetchSemanticsNode().boundsInRoot}, fontSize=${layoutInput.style.fontSize}, " +
+            "constraints=${layoutInput.constraints}, size=$size, " +
+            "paragraph=${multiParagraph.width}×${multiParagraph.height}, " +
+            "exceedsMaxLines=${multiParagraph.didExceedMaxLines}, " +
+            "overflowWidth=$didOverflowWidth, overflowHeight=$didOverflowHeight")
+    }
 }

@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.sp
@@ -40,7 +41,8 @@ internal fun GaugeNumberReadout(
     // The complete reading remains in the instrument's accessibility description at zero available space.
     if (size > 0f) {
         BasicText(
-            text,
+            // Keep drawing and accessibility on the same paragraph layout path as the fitter.
+            remember(text) { AnnotatedString(text) },
             style = numberTextStyle(font, weight, text, size).copy(color = color),
             modifier = Modifier.testTag("gauge-number"),
             softWrap = false,
