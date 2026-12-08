@@ -173,6 +173,13 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
     val useNavigationRail = deviceLayout != ResolvedDeviceLayout.PHONE || configuration.screenWidthDp > configuration.screenHeightDp
     val activity = context as? Activity
 
+    val dashboardDemandVisible = selectedDestination == AppDestination.HOME && secondaryPage == null && editingProfile == null
+    val liveDemandVisible = secondaryPage == AppPage.LIVE && editingProfile == null
+    val demandLandscape = configuration.screenWidthDp > configuration.screenHeightDp
+    LaunchedEffect(viewModel, dashboardDemandVisible, liveDemandVisible, demandLandscape) {
+        viewModel.setTelemetryScreen(dashboardDemandVisible, liveDemandVisible, demandLandscape)
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {

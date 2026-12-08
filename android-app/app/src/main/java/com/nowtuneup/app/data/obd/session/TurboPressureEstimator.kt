@@ -99,7 +99,7 @@ class TurboPressureEstimator(
             valueKpa = filteredValue,
             rawKpa = lastRawValue,
             quality = quality,
-            updatedAtMillis = map.at,
+            updatedAtMillis = minOf(map.at, baro.at),
         )
     }
 

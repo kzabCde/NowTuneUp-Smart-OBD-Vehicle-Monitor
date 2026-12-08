@@ -40,7 +40,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -98,13 +97,6 @@ fun LiveDataScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit) {
     var showUnsupported by rememberSaveable { mutableStateOf(false) }
     val nowMillis = liveReadingTimeMillis(readings, connectionState, preferences)
     val ecuConnected = connectionState == ConnectionState.CONNECTED && connectionUi.initialization.ecuConnected
-
-    DisposableEffect(Unit) {
-        viewModel.setLiveDataVisible(true)
-        onDispose {
-            viewModel.setLiveDataVisible(false)
-        }
-    }
 
     val visibleReadings = remember(readings, query, showUnsupported) {
         readings.filter { (it.supported || showUnsupported) && (query.isBlank() || it.name.contains(query, ignoreCase = true)) }

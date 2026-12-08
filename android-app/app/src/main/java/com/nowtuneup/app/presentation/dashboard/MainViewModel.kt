@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nowtuneup.app.data.dashboard.DashboardRepository
 import com.nowtuneup.app.data.dashboard.DashboardStorageIssue
-import com.nowtuneup.app.data.dashboard.telemetryPids
+import com.nowtuneup.app.data.dashboard.dashboardPollingDemand
 import com.nowtuneup.app.data.preferences.DashboardWorkspacePreferences
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
@@ -115,7 +115,9 @@ class MainViewModel @Inject constructor(
     private var wasEcuConnected = false
     private var autoConnectAttemptedAddress: String? = null
     private var liveDataVisible = false
-    private var dashboardDemandPids: Set<Int> = emptySet()
+    private var dashboardVisible = false
+    private var dashboardLandscape = false
+    private var appBackgrounded = false
 
     init {
         viewModelScope.launch {
@@ -142,7 +144,12 @@ class MainViewModel @Inject constructor(
                 _dashboardWorkspaceReady.value = true
             }.onFailure { _error.value = "Unable to open the saved dashboard workspace: ${it.message}" }
         }
-        viewModelScope.launch { liveSessions.recording.collect { applyPollingDemand() } }
+        viewModelScope.launch {
+            liveSessions.recording.map { it.active }.collect { active ->
+                applyPollingDemand()
+                if (appBackgrounded && !dashboardPreferences.value.continuousMonitoring && !active) session.pause()
+            }
+        }
         viewModelScope.launch {
             dashboardPreferences.collect { preferences ->
                 session.setRefreshInterval(preferences.refreshRate.intervalMillis)
@@ -175,13 +182,8 @@ class MainViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            combine(dashboards, dashboardPreferences) { profiles, preferences ->
-                val selected = profiles.firstOrNull { it.id == preferences.selectedDashboardId }
-                selected?.telemetryPids().orEmpty()
-            }.collect { pids ->
-                dashboardDemandPids = pids
-                applyPollingDemand()
-            }
+            combine(dashboards, dashboardPreferences) { _, _ -> Unit }
+                .collect { applyPollingDemand() }
         }
         viewModelScope.launch {
             combine(readings, connection) { values, state -> values to state }.collect { (current, state) ->
@@ -207,9 +209,29 @@ class MainViewModel @Inject constructor(
     }
 
     private fun applyPollingDemand() {
-        session.setRequestedPids(if (liveDataVisible || liveSessions.recording.value.active) null else dashboardDemandPids)
+        val preferences = dashboardPreferences.value
+        val selected = dashboards.value.firstOrNull { it.id == preferences.selectedDashboardId }
+        session.setRequestedPids(
+            dashboardPollingDemand(
+                profile = selected,
+                dashboardVisible = dashboardVisible && !appBackgrounded ||
+                    appBackgrounded && preferences.continuousMonitoring,
+                landscape = dashboardLandscape,
+                liveDataVisible = liveDataVisible && !appBackgrounded,
+                recording = liveSessions.recording.value.active,
+            ),
+        )
     }
 
+    /** The navigation owner supplies the target route, never an outgoing animation's disposal. */
+    fun setTelemetryScreen(dashboard: Boolean, live: Boolean, landscape: Boolean) {
+        dashboardVisible = dashboard
+        liveDataVisible = live
+        dashboardLandscape = landscape
+        applyPollingDemand()
+    }
+
+    // Retain the existing entry point for isolated callers; the app shell owns route demand.
     fun setLiveDataVisible(visible: Boolean) {
         liveDataVisible = visible
         applyPollingDemand()
@@ -337,10 +359,14 @@ class MainViewModel @Inject constructor(
     fun resume() = session.startPolling()
 
     fun onAppBackgrounded() {
-        if (!dashboardPreferences.value.continuousMonitoring) session.pause()
+        appBackgrounded = true
+        applyPollingDemand()
+        if (!dashboardPreferences.value.continuousMonitoring && !liveSessions.recording.value.active) session.pause()
     }
 
     fun onAppForegrounded() {
+        appBackgrounded = false
+        applyPollingDemand()
         if (connection.value == ConnectionState.CONNECTED) session.startPolling()
     }
 

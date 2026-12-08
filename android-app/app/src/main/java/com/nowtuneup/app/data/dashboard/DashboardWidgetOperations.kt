@@ -3,16 +3,43 @@ package com.nowtuneup.app.data.dashboard
 import com.nowtuneup.app.data.obd.pid.StandardPids
 import com.nowtuneup.app.domain.model.DashboardConfig
 import com.nowtuneup.app.domain.model.DashboardLayout
+import com.nowtuneup.app.domain.model.DashboardWidgetConfig
+import com.nowtuneup.app.domain.model.DashboardWidgetType
 import com.nowtuneup.app.domain.model.primaryGaugePresentation
 
-internal fun DashboardConfig.telemetryPids(): Set<Int> = buildSet {
-    val widgets = portrait.widgets + landscape.widgets
-    for (widget in widgets) {
-        if (widget.pid >= 0) add(widget.pid)
+internal fun DashboardConfig.telemetryPids(): Set<Int> =
+    (portrait.widgets + landscape.widgets).telemetryPids()
+
+private fun List<DashboardWidgetConfig>.telemetryPids(): Set<Int> = buildSet {
+    for (widget in this@telemetryPids) {
+        if (widget.pid >= 0 && widget.type != DashboardWidgetType.DTC_CARD) add(widget.pid)
         if (widget.type.primaryGaugePresentation() != null && widget.shiftLight?.enabled == true) {
             add(StandardPids.ENGINE_RPM)
         }
     }
+}
+
+/** Null means all mutually supported readings. Alerts on the selected profile remain monitored
+ * even off-screen; recording retains its existing all-supported capture contract. */
+internal fun dashboardPollingDemand(
+    profile: DashboardConfig?,
+    dashboardVisible: Boolean,
+    landscape: Boolean,
+    liveDataVisible: Boolean,
+    recording: Boolean,
+): Set<Int>? {
+    if (liveDataVisible || recording) return null
+    if (profile == null) return emptySet()
+    val visibleWidgets = if (!dashboardVisible) emptyList()
+        else if (landscape) profile.landscape.widgets else profile.portrait.widgets
+    val alertPids = (profile.portrait.widgets + profile.landscape.widgets)
+        .filter { widget ->
+            widget.pid >= 0 && widget.type != DashboardWidgetType.DTC_CARD &&
+                with(widget.threshold) {
+                    listOf(warningLow, warningHigh, criticalLow, criticalHigh).any { it?.isFinite() == true }
+                }
+        }.map { it.pid }
+    return visibleWidgets.telemetryPids() + alertPids
 }
 
 /** Editing changes layout references only; telemetry and saved sessions are never touched. */
