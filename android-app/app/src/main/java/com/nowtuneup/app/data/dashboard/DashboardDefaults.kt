@@ -1,6 +1,7 @@
 package com.nowtuneup.app.data.dashboard
 
 import com.nowtuneup.app.data.obd.pid.DerivedPids
+import com.nowtuneup.app.data.obd.pid.StandardPids
 import com.nowtuneup.app.domain.model.ColorConfig
 import com.nowtuneup.app.domain.model.DashboardConfig
 import com.nowtuneup.app.domain.model.DashboardLayout
@@ -116,7 +117,7 @@ object DashboardDefaults {
     val widgetCatalog: List<DashboardWidgetConfig> = listOf(
         widget(
             id = "rpm",
-            pid = 0x0C,
+            pid = StandardPids.ENGINE_RPM,
             title = "รอบเครื่อง",
             unit = DisplayUnit.RPM,
             type = DashboardWidgetType.ANALOG,
@@ -232,44 +233,51 @@ object DashboardDefaults {
 
     /** Optional factory templates; selecting one creates an editable copy, never mutates the factory. */
     fun presets(): List<DashboardConfig> {
-        fun layout(pids: List<Int>, racing: Boolean, landscape: Boolean): DashboardLayout {
-            val across = if (landscape) { if (pids.size == 4) 4 else 3 } else 2
-            val width = 12 / across
-            val height = when {
-                pids.size == 4 && landscape -> if (racing) 22 else 24
-                pids.size == 4 -> if (racing) 11 else 12
-                landscape -> 10
-                else -> 6
-            }
-            val top = if (racing) 2 else 0
+        fun layout(pids: List<Int>, landscape: Boolean): DashboardLayout {
+            val hasMainDial = pids.size == 4
+            val across = if (landscape) 3 else 2
+            val width = HUD_CANVAS_COLUMNS / across
+            val height = if (landscape) 10 else 6
             val widgets = pids.mapIndexed { index, pid ->
-                widgetCatalog.first { it.pid == pid }.copy(
+                val gauge = widgetCatalog.first { it.pid == pid }.copy(
                     id = "preset-$index", type = DashboardWidgetType.DIGITAL,
-                    title = when(pid) { 0x0D -> "Speed"; 0x0C -> "RPM"; 0x05 -> "Coolant"; 0x04 -> "Load"; 0x11 -> "Throttle"; 0x42 -> "Voltage"; else -> "Intake" },
-                    canvasX = (index % across) * width,
-                    canvasY = top + (index / across) * height,
-                    canvasWidth = width, canvasHeight = height,
-                    valueSize = if (pid == 0x0D || pid == 0x0C) 42 else 28,
-                    gaugeStyle = GaugeStyle.CUSTOM,
-                    colors = ColorConfig(value = 0xFFFFFFFF, background = 0xFF101214, border = 0xFF303438),
+                    title = when (pid) {
+                        0x0D -> "Speed"
+                        StandardPids.ENGINE_RPM -> "RPM"
+                        0x05 -> "Coolant"
+                        0x04 -> "Load"
+                        0x11 -> "Throttle"
+                        0x42 -> "Voltage"
+                        else -> "Intake"
+                    },
+                    valueSize = if (pid == 0x0D || pid == StandardPids.ENGINE_RPM) 48 else 32,
+                    decimals = if (pid == 0x42) 1 else 0,
                 )
+                when {
+                    !hasMainDial -> gauge.copy(
+                        canvasX = (index % across) * width, canvasY = (index / across) * height,
+                        canvasWidth = width, canvasHeight = height,
+                    )
+                    index == 0 -> gauge.copy(
+                        type = DashboardWidgetType.ANALOG,
+                        canvasWidth = if (landscape) 7 else HUD_CANVAS_COLUMNS,
+                        canvasHeight = if (landscape) HUD_CANVAS_ROWS else 14,
+                    )
+                    landscape -> gauge.copy(canvasX = 7, canvasY = (index - 1) * 8, canvasWidth = 5, canvasHeight = 8)
+                    else -> gauge.copy(canvasX = (index - 1) * 4, canvasY = 14, canvasWidth = 4, canvasHeight = 10)
+                }
             }.toMutableList()
-            if (racing) widgets += widgetCatalog.first { it.pid == 0x0C }.copy(
-                id = "shift", type = DashboardWidgetType.SHIFT_LIGHT, title = "Shift lights",
-                canvasX = 0, canvasY = 0, canvasWidth = 12, canvasHeight = 2,
-                shiftLight = com.nowtuneup.app.domain.model.ShiftLightConfig(),
-            )
-            if (!racing && pids.size == 6) widgets += widgetCatalog.first { it.type == DashboardWidgetType.DTC_CARD }.copy(
+            if (!hasMainDial) widgets += widgetCatalog.first { it.type == DashboardWidgetType.DTC_CARD }.copy(
                 id = "diagnostic-summary", title = "Last DTC scan", canvasX = 0, canvasY = 20, canvasWidth = 12, canvasHeight = 4)
             return DashboardLayout(widgets = widgets)
         }
         return listOf(
-            Triple("Daily", listOf(0x0D, 0x0C, 0x05, 0x04), false),
-            Triple("Engine", listOf(0x05, 0x0F, 0x42, 0x04, 0x0B, 0x11), false),
-            Triple("Performance", listOf(0x0C, 0x0D, 0x11, 0x05), true),
-        ).map { (name, pids, racing) ->
+            "Daily" to listOf(0x0D, StandardPids.ENGINE_RPM, 0x05, 0x04),
+            "Engine" to listOf(0x05, 0x0F, 0x42, 0x04, 0x0B, 0x11),
+            "Performance" to listOf(StandardPids.ENGINE_RPM, 0x0D, 0x11, 0x05),
+        ).map { (name, pids) ->
             DashboardConfig("template-$name", name, DashboardMode.HYBRID,
-                layout(pids, racing, false), layout(pids, racing, true), isDefault = true)
+                layout(pids, false), layout(pids, true), isDefault = true)
         }
     }
 

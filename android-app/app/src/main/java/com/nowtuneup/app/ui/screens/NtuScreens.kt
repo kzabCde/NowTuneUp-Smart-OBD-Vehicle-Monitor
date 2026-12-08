@@ -84,7 +84,7 @@ interface NtuToolsEntryPoint {
 }
 
 @Composable
-fun LiveDataScreen(viewModel: MainViewModel) {
+fun LiveDataScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit) {
     val readings by viewModel.readings.collectAsState()
     val connectionState by viewModel.connection.collectAsState()
     val connectionUi by viewModel.connectionUiState.collectAsState()
@@ -97,6 +97,7 @@ fun LiveDataScreen(viewModel: MainViewModel) {
     val preferences by viewModel.dashboardPreferences.collectAsState()
     var showUnsupported by rememberSaveable { mutableStateOf(false) }
     val nowMillis = liveReadingTimeMillis(readings, connectionState, preferences)
+    val ecuConnected = connectionState == ConnectionState.CONNECTED && connectionUi.initialization.ecuConnected
 
     DisposableEffect(Unit) {
         viewModel.setLiveDataVisible(true)
@@ -113,40 +114,38 @@ fun LiveDataScreen(viewModel: MainViewModel) {
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             NtuScreenHeader(
-            modifier = Modifier,
-            title = "ข้อมูลสด",
-            detail = if (connectionState == ConnectionState.CONNECTED && connectionUi.initialization.ecuConnected) {
-                if (health.totalCommands > 0) "OBD ${health.thaiLabel} · ${health.averageLatencyMillis} ms · ค่าจาก ECU" else "เชื่อมต่อแล้ว · รอข้อมูลคำสั่งจริง"
-            } else "เชื่อมต่อ ELM327 และเปิดสวิตช์กุญแจก่อน",
-        )
+                title = "ข้อมูลสด",
+                detail = if (ecuConnected) {
+                    if (health.totalCommands > 0) "OBD ${health.thaiLabel} · ${health.averageLatencyMillis} ms · ค่าจาก ECU" else "เชื่อมต่อแล้ว · รอข้อมูลคำสั่งจริง"
+                } else "เชื่อมต่อ ELM327 และเปิดสวิตช์กุญแจก่อน",
+            )
+        }
+        if (!ecuConnected) item {
+            Button(onClick = onOpenConnection, modifier = Modifier.fillMaxWidth()) {
+                Text("ตั้งค่าการเชื่อมต่อ")
+            }
         }
         item {
             val telemetrySamples by liveRepository.samples.collectAsState()
             com.nowtuneup.app.feature.live.TelemetryPanel(liveRepository, telemetrySamples, connectionState == ConnectionState.CONNECTED, connectionUi.transportType.name)
         }
-        item {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("ค้นหาค่าที่ต้องการ") },
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-        )
-        }
-        item { FilterChip(selected = showUnsupported, onClick = { showUnsupported = !showUnsupported }, label = { Text("แสดง PID ที่ไม่รองรับ") }) }
-        when {
-            connectionState != ConnectionState.CONNECTED || !connectionUi.initialization.ecuConnected -> item { MessageCard(
-                title = "ยังไม่ได้เชื่อมต่อ ECU",
-                message = "ไปที่หน้าเชื่อมต่อ เลือก ELM327 ที่จับคู่ไว้ แล้วกดเชื่อมต่อ",
-                actionLabel = "เชื่อมต่อ",
-                onAction = viewModel::connectSelected,
-            ) }
-            visibleReadings.isEmpty() -> item { MessageCard(
+        if (ecuConnected) {
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("ค้นหาค่าที่ต้องการ") },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                )
+            }
+            item { FilterChip(selected = showUnsupported, onClick = { showUnsupported = !showUnsupported }, label = { Text("แสดง PID ที่ไม่รองรับ") }) }
+            if (visibleReadings.isEmpty()) item { MessageCard(
                 title = if (query.isBlank()) "กำลังรอข้อมูล" else "ไม่พบข้อมูลที่ค้นหา",
                 message = if (query.isBlank()) "ระบบกำลังตรวจว่ารถรองรับค่าใดบ้าง" else "ลองใช้คำค้นหาอื่น",
             ) }
-            else -> {
+            else {
                 items(visibleReadings, key = { it.pid }) { reading ->
                     val turboWaiting = reading.pid == DerivedPids.TURBO_PRESSURE && turboQuality != TurboDataQuality.GOOD
                     val freshness = readingFreshness(reading, connectionState, nowMillis, preferences)

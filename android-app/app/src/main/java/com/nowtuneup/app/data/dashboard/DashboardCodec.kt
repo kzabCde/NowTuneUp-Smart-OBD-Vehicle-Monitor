@@ -4,13 +4,18 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
+import com.nowtuneup.app.data.obd.pid.StandardPids
 import com.nowtuneup.app.domain.model.DashboardConfig
 import com.nowtuneup.app.domain.model.DashboardLayout
+import com.nowtuneup.app.domain.model.DashboardWidgetType
 import com.nowtuneup.app.domain.model.DigitalRingColorPreset
+import com.nowtuneup.app.domain.model.DisplayUnit
 import com.nowtuneup.app.domain.model.GaugeStyle
 import com.nowtuneup.app.domain.model.HUD_CANVAS_COLUMNS
 import com.nowtuneup.app.domain.model.HUD_CANVAS_ROWS
 import com.nowtuneup.app.domain.model.HUD_SCHEMA_VERSION
+import com.nowtuneup.app.domain.model.ShiftLightConfig
+import com.nowtuneup.app.domain.model.primaryGaugePresentation
 import kotlin.math.roundToInt
 
 object DashboardCodec {
@@ -19,7 +24,7 @@ object DashboardCodec {
     private val gson = Gson()
 
     fun export(config: DashboardConfig): String = gson.toJson(
-        config.copy(schemaVersion = HUD_SCHEMA_VERSION, isDefault = false),
+        config.withIntegratedShiftLights().copy(schemaVersion = HUD_SCHEMA_VERSION, isDefault = false),
     )
 
     fun import(json: String): Result<DashboardConfig> = runCatching {
@@ -41,7 +46,7 @@ object DashboardCodec {
         }
         validateLayout(config.portrait)
         validateLayout(config.landscape)
-        config
+        config.withIntegratedShiftLights()
     }
 
     private fun validateLayout(layout: DashboardLayout) {
@@ -76,6 +81,8 @@ object DashboardCodec {
                     widget.canvasX + widget.canvasWidth <= layout.columns &&
                     widget.canvasY + widget.canvasHeight <= layout.rows
 
+            val legacyShiftLight = widget.type == DashboardWidgetType.SHIFT_LIGHT
+            val canConfigureShiftLight = legacyShiftLight || widget.type.primaryGaugePresentation() != null
             widget.title.isNotBlank() &&
                 widget.decimals in 0..3 &&
                 widget.valueSize in 16..96 &&
@@ -84,11 +91,46 @@ object DashboardCodec {
                 widget.zIndex in 0..10_000 &&
                 listOf(widget.threshold.warningLow, widget.threshold.warningHigh, widget.threshold.criticalLow, widget.threshold.criticalHigh).all { it == null || it.isFinite() } &&
                 geometryIsValid &&
-                (widget.shiftLight?.let { widget.pid == 0x0C && it.valid() } ?: true) &&
-                (widget.type != com.nowtuneup.app.domain.model.DashboardWidgetType.SHIFT_LIGHT || widget.pid == 0x0C) &&
+                (widget.shiftLight?.let { canConfigureShiftLight && it.valid() } ?: true) &&
+                (!legacyShiftLight || widget.pid == StandardPids.ENGINE_RPM) &&
                 ringIsValid &&
                 scaleIsValid
         }) { "Invalid widget configuration" }
+    }
+
+    private fun DashboardConfig.withIntegratedShiftLights(): DashboardConfig = copy(
+        portrait = portrait.withIntegratedShiftLights(),
+        landscape = landscape.withIntegratedShiftLights(),
+    )
+
+    private fun DashboardLayout.withIntegratedShiftLights(): DashboardLayout {
+        if (widgets.none { it.type == DashboardWidgetType.SHIFT_LIGHT }) return this
+        val integrated = widgets.toMutableList()
+        val mergedIndices = mutableSetOf<Int>()
+        widgets.forEachIndexed { index, legacy ->
+            if (legacy.type != DashboardWidgetType.SHIFT_LIGHT || legacy.pid != StandardPids.ENGINE_RPM) return@forEachIndexed
+            val settings = legacy.shiftLight ?: ShiftLightConfig()
+            if (!settings.valid()) return@forEachIndexed
+
+            val gaugeIndex = integrated.indices.filter { candidate ->
+                val gauge = integrated[candidate]
+                gauge.type.primaryGaugePresentation() != null && gauge.shiftLight == null
+            }.minByOrNull { candidate -> if (integrated[candidate].pid == StandardPids.ENGINE_RPM) 0 else 1 }
+
+            if (gaugeIndex != null) {
+                integrated[gaugeIndex] = integrated[gaugeIndex].copy(shiftLight = settings)
+                mergedIndices += index
+            } else {
+                // A layout with only standalone lights still keeps its RPM settings and position.
+                integrated[index] = legacy.copy(
+                    type = DashboardWidgetType.DIGITAL,
+                    title = legacy.title.takeUnless { it.equals("Shift lights", ignoreCase = true) } ?: "รอบเครื่อง",
+                    unit = DisplayUnit.RPM,
+                    shiftLight = settings,
+                )
+            }
+        }
+        return copy(widgets = integrated.filterIndexed { index, _ -> index !in mergedIndices })
     }
 
     /**

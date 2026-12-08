@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.nowtuneup.app.data.obd.pid.StandardPids
 import com.nowtuneup.app.domain.model.AlertSeverity
 import com.nowtuneup.app.domain.model.ConnectionState
 import com.nowtuneup.app.domain.model.DashboardAlert
@@ -45,6 +47,7 @@ import com.nowtuneup.app.domain.model.DashboardLayout
 import com.nowtuneup.app.domain.model.DashboardPreferences
 import com.nowtuneup.app.domain.model.ReadingStats
 import com.nowtuneup.app.domain.model.VehicleReading
+import com.nowtuneup.app.domain.model.displayableReading
 import com.nowtuneup.app.ui.adaptive.AdaptiveLayoutResolver
 import com.nowtuneup.app.ui.adaptive.ResolvedDeviceLayout
 import com.nowtuneup.app.ui.dashboard.components.DrivingDashboardWidget
@@ -147,6 +150,7 @@ fun DashboardScreen(
                 preferences = preferences,
                 connectionState = connectionState,
                 dtcCount = dtcCount,
+                onAddFirstGauge = onEdit.takeUnless { immersive || preferences.drivingMode },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -174,10 +178,13 @@ private fun CustomHudCanvas(
     preferences: DashboardPreferences,
     connectionState: ConnectionState,
     dtcCount: Int?,
+    onAddFirstGauge: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val now = liveReadingTimeMillis(readings, connectionState, preferences)
     val readingsByPid = remember(readings) { readings.associateBy { it.pid } }
+    val rpm = readingsByPid[StandardPids.ENGINE_RPM]
+    val shiftRpm = displayableReading(rpm, readingFreshness(rpm, connectionState, now, preferences))?.value
     val widgets = remember(layout.widgets) { layout.widgets.sortedWith(compareBy({ it.zIndex }, { it.id })) }
     val background = layout.background?.let { Color(it) } ?: Color.Transparent
     BoxWithConstraints(
@@ -189,10 +196,11 @@ private fun CustomHudCanvas(
     ) {
         if (layout.widgets.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    "Custom HUD ยังว่างอยู่ · เปิดตัวแก้ไขเพื่อเพิ่ม Widget",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (onAddFirstGauge != null) {
+                    FilledTonalButton(onClick = onAddFirstGauge) { Text("เพิ่มเกจแรก") }
+                } else {
+                    Text("หน้าปัดยังไม่มีเกจ", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             return@BoxWithConstraints
         }
@@ -230,6 +238,7 @@ private fun CustomHudCanvas(
                     dtcCount = dtcCount,
                     showPeakHold = preferences.showPeakHold,
                     showMinMax = preferences.showMinMax,
+                    shiftRpm = shiftRpm,
                 )
             }
         }
@@ -259,7 +268,7 @@ private fun DashboardHeader(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                "${if (landscape) "แนวนอน" else "แนวตั้ง"} · จัดวางได้ตามต้องการ",
+                if (landscape) "แนวนอน" else "แนวตั้ง",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -268,7 +277,7 @@ private fun DashboardHeader(
             TextButton(onClick = onEnterFocus) { Text("เต็มจอ") }
             if (!drivingMode) {
                 IconButton(onClick = onEdit) {
-                    Icon(Icons.Default.Edit, contentDescription = "แก้ไข Custom HUD")
+                    Icon(Icons.Default.Edit, contentDescription = "แก้ไขหน้าปัด")
                 }
             }
         }

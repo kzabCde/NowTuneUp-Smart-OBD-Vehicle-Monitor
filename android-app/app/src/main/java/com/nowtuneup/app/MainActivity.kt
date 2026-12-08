@@ -9,23 +9,23 @@ import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.DashboardCustomize
-import com.nowtuneup.app.ui.navigation.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ExpandMore
+import com.nowtuneup.app.ui.navigation.AppBottomNavigation
+import com.nowtuneup.app.ui.navigation.AppDestination
+import com.nowtuneup.app.ui.navigation.AppNavigationRail
 import com.nowtuneup.app.ui.vehicle.GarageScreen
 import com.nowtuneup.app.ui.dashboard.WorkspaceManagerScreen
 import com.nowtuneup.app.feature.timeslip.PerformanceHistoryScreen
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.ui.graphics.graphicsLayer
 import com.nowtuneup.app.ui.components.NtuEmptyState
 import com.nowtuneup.app.ui.motion.NowTuneUpLogoMark
 import android.os.VibrationEffect
@@ -39,7 +39,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -50,26 +49,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import com.nowtuneup.app.ui.components.NtuPanel as Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,19 +70,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -116,6 +104,7 @@ import com.nowtuneup.app.ui.vehicle.VehicleProfilesScreen
 import com.nowtuneup.app.ui.vehicle.rememberVehicleProfileRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -126,28 +115,44 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private enum class AppPage(val title: String) {
+    CONNECTION("การเชื่อมต่อ"),
+    DIAGNOSTICS("ตรวจปัญหา"),
+    LIVE("ข้อมูลสด"),
+    VEHICLES("รถของฉัน"),
+    DASHBOARDS("จัดการหน้าปัด"),
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
     var selectedKey by rememberSaveable(key = "primary-destination-v2") { mutableStateOf(AppDestination.HOME.key) }
     val selectedDestination = AppDestination.fromKey(selectedKey)
-    var secondaryPage by rememberSaveable { mutableStateOf<String?>(null) }
+    var secondaryPages by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val secondaryPage = AppPage.entries.firstOrNull { it.name == secondaryPages.lastOrNull() }
+    val pageState = rememberSaveableStateHolder()
     var performanceActive by remember { mutableStateOf(false) }
-    var openWorkspace by remember { mutableStateOf(false) }
+    var editingProfile by remember { mutableStateOf<DashboardConfig?>(null) }
+    var choosingTemplate by rememberSaveable { mutableStateOf(false) }
     fun select(destination: AppDestination) {
-        if (performanceActive) return
+        if (performanceActive || editingProfile != null) return
         selectedKey = destination.key
-        secondaryPage = null
+        secondaryPages = arrayListOf()
     }
-    fun openGarage(page: String) {
-        if (performanceActive) return
-        selectedKey = AppDestination.GARAGE.key
-        secondaryPage = page
+    fun open(page: AppPage) {
+        if (performanceActive || editingProfile != null || secondaryPages.lastOrNull() == page.name) return
+        secondaryPages = ArrayList(secondaryPages + page.name)
+    }
+    fun closePage() {
+        secondaryPages = ArrayList(secondaryPages.dropLast(1))
+    }
+    fun edit(profile: DashboardConfig) {
+        editingProfile = profile.copy()
     }
     val connectionState by viewModel.connection.collectAsState()
     val errorMessage by viewModel.error.collectAsState()
     val preferences by viewModel.dashboardPreferences.collectAsState()
+    val dashboards by viewModel.dashboards.collectAsState()
     val vehicleRepository = rememberVehicleProfileRepository()
     val vehicleProfiles by vehicleRepository.profiles.collectAsState()
     val activeVehicle = vehicleProfiles.firstOrNull { it.isActive }
@@ -162,7 +167,9 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
         smallestWidthDp = configuration.smallestScreenWidthDp,
     )
     val headUnitImmersive = deviceLayout == ResolvedDeviceLayout.HEAD_UNIT && preferences.headUnitImmersive
-    val chromeHidden = selectedDestination == AppDestination.HOME && (preferences.focusMode || preferences.hudMode || headUnitImmersive)
+    val chromeHidden = selectedDestination == AppDestination.HOME &&
+        secondaryPage == null && editingProfile == null && dashboards.isNotEmpty() &&
+        (preferences.focusMode || preferences.hudMode || headUnitImmersive)
     val useNavigationRail = deviceLayout != ResolvedDeviceLayout.PHONE || configuration.screenWidthDp > configuration.screenHeightDp
     val activity = context as? Activity
 
@@ -209,12 +216,16 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
         onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
     }
 
-    LaunchedEffect(connectionState, preferences.autoFocusOnConnect) {
-        if (connectionState == ConnectionState.CONNECTED && preferences.autoFocusOnConnect && !performanceActive) {
-            selectedKey = AppDestination.HOME.key
-            secondaryPage = null
+    var wasConnected by remember { mutableStateOf(connectionState == ConnectionState.CONNECTED) }
+    LaunchedEffect(connectionState) {
+        val isConnected = connectionState == ConnectionState.CONNECTED
+        if (isConnected && !wasConnected && preferences.autoFocusOnConnect &&
+            !performanceActive && editingProfile == null && dashboards.isNotEmpty()
+        ) {
+            select(AppDestination.HOME)
             viewModel.setFocusMode(true)
         }
+        wasConnected = isConnected
     }
 
     LaunchedEffect(preferences.alertSound, preferences.alertVibration, preferences.muteAlerts) {
@@ -234,9 +245,11 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
         }
     }
 
-    BackHandler(enabled = secondaryPage != null || selectedDestination != AppDestination.HOME || chromeHidden) {
+    BackHandler(enabled = editingProfile == null &&
+        (secondaryPage != null || selectedDestination != AppDestination.HOME || chromeHidden)
+    ) {
         when {
-            secondaryPage != null -> secondaryPage = null
+            secondaryPage != null -> closePage()
             chromeHidden -> { viewModel.setFocusMode(false); viewModel.setHudMode(false); viewModel.setHeadUnitImmersive(false) }
             else -> select(AppDestination.HOME)
         }
@@ -262,10 +275,10 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
         }
         Scaffold(
             topBar = {
-                if (!chromeHidden) {
+                if (!chromeHidden && editingProfile == null && secondaryPage != AppPage.VEHICLES) {
                     TopAppBar(
                         navigationIcon = {
-                            if (secondaryPage != null) IconButton(onClick = { secondaryPage = null }, enabled = !performanceActive) {
+                            if (secondaryPage != null) IconButton(onClick = ::closePage, enabled = !performanceActive) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "กลับ")
                             } else NowTuneUpLogoMark(Modifier.padding(start = 12.dp, end = 6.dp).size(28.dp),
                                 foreground = MaterialTheme.colorScheme.onSurface,
@@ -274,7 +287,7 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                         },
                         title = {
                             Column {
-                                Text(secondaryPage?.let { when(it) { "connection" -> "การเชื่อมต่อ"; "diagnostics" -> "ตรวจปัญหา"; "live" -> "ข้อมูลสด"; else -> "รถของฉัน" } } ?: selectedDestination.title, style = MaterialTheme.typography.titleMedium,
+                                Text(secondaryPage?.title ?: selectedDestination.title, style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${activeVehicle?.displayName ?: "NowTuneUp"} · ${connectionState.shortLabel()}", style = MaterialTheme.typography.labelSmall,
                                     color = if (connectionState == ConnectionState.ERROR) MaterialTheme.colorScheme.error
@@ -283,31 +296,48 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                             }
                         },
                         actions = {
-                            IconButton(onClick = { openGarage("connection") }, enabled = !performanceActive) {
-                                Icon(if (connectionState == ConnectionState.CONNECTED) Icons.Default.CheckCircle else Icons.Default.Bluetooth,
-                                    contentDescription = "การเชื่อมต่อ: ${connectionState.shortLabel()}",
-                                    tint = if (connectionState == ConnectionState.CONNECTED) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            IconButton(onClick = { openGarage("vehicles") }, enabled = !performanceActive) {
-                                Icon(Icons.Default.DirectionsCar, contentDescription = "จัดการโปรไฟล์รถ")
+                            if (secondaryPage == null) {
+                                IconButton(onClick = { open(AppPage.CONNECTION) }, enabled = !performanceActive) {
+                                    Icon(if (connectionState == ConnectionState.CONNECTED) Icons.Default.CheckCircle else Icons.Default.Bluetooth,
+                                        contentDescription = "การเชื่อมต่อ: ${connectionState.shortLabel()}",
+                                        tint = if (connectionState == ConnectionState.CONNECTED) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = { open(AppPage.VEHICLES) }, enabled = !performanceActive) {
+                                    Icon(Icons.Default.DirectionsCar, contentDescription = "จัดการโปรไฟล์รถ")
+                                }
                             }
                         },
                     )
                 }
             },
             bottomBar = {
-                if (!chromeHidden && !useNavigationRail) {
+                if (!chromeHidden && editingProfile == null && !useNavigationRail) {
                     AppBottomNavigation(selectedDestination, ::select, enabled = !performanceActive)
                 }
             },
         ) { innerPadding ->
             Row(modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
-                if (!chromeHidden && useNavigationRail) {
+                if (!chromeHidden && editingProfile == null && useNavigationRail) {
                     AppNavigationRail(selectedDestination, ::select, enabled = !performanceActive)
                 }
                 Box(modifier = Modifier.weight(1f)) {
-                    AnimatedContent(
+                    val profile = editingProfile
+                    if (profile != null) {
+                        DashboardEditor(
+                            config = profile,
+                            drivingMode = preferences.drivingMode,
+                            onSave = { saved ->
+                                viewModel.saveDashboard(saved) {
+                                    if (editingProfile === profile) {
+                                        editingProfile = null
+                                        select(AppDestination.HOME)
+                                    }
+                                }
+                            },
+                            onCancel = { editingProfile = null },
+                        )
+                    } else AnimatedContent(
                         targetState = selectedDestination to secondaryPage,
                         transitionSpec = {
                             val duration = if (preferences.reduceMotion) 0 else 100
@@ -316,35 +346,55 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                         label = "NowTuneUp destination",
                     ) { route ->
                         val destination = route.first
-                        when (route.second) {
-                            "connection" -> ConnectionScreen(viewModel)
-                            "diagnostics" -> DiagnosticsScreen(viewModel)
-                            "live" -> LiveDataScreen(viewModel)
-                            "vehicles" -> VehicleProfilesScreen(repository = vehicleRepository,
-                                onContinue = if (activeVehicle != null) ({ secondaryPage = null }) else null,
-                                showBackAction = true, onBack = { secondaryPage = null })
-                            else -> when (destination) {
-                                AppDestination.HOME -> Dashboard(viewModel,
-                                    onLiveData = { secondaryPage = "live" },
-                                    initiallyManage = openWorkspace,
-                                    onManagerOpened = { openWorkspace = false })
-                                AppDestination.PERFORMANCE -> TimeSlipScreen(viewModel,
-                                    onOpenHistory = { select(AppDestination.HISTORY) },
-                                    onSessionActiveChange = { performanceActive = it })
-                                AppDestination.HISTORY -> PerformanceHistoryScreen(viewModel, onStartPerformance = { select(AppDestination.PERFORMANCE) })
-                                AppDestination.GARAGE -> GarageScreen(viewModel,
-                                    onManageVehicles = { secondaryPage = "vehicles" },
-                                    onConnection = { secondaryPage = "connection" },
-                                    onDiagnostics = { secondaryPage = "diagnostics" },
-                                    onLiveData = { secondaryPage = "live" })
-                                AppDestination.SETTINGS -> SettingsScreen(viewModel, onManageDashboards = {
-                                    openWorkspace = true; select(AppDestination.HOME)
-                                })
+                        pageState.SaveableStateProvider("${destination.key}/${route.second?.name.orEmpty()}") {
+                            when (route.second) {
+                                AppPage.CONNECTION -> ConnectionScreen(viewModel)
+                                AppPage.DIAGNOSTICS -> DiagnosticsScreen(viewModel)
+                                AppPage.LIVE -> LiveDataScreen(viewModel, onOpenConnection = { open(AppPage.CONNECTION) })
+                                AppPage.VEHICLES -> VehicleProfilesScreen(repository = vehicleRepository,
+                                    onContinue = { select(AppDestination.HOME) },
+                                    showBackAction = true, onBack = ::closePage)
+                                AppPage.DASHBOARDS -> WorkspaceManagerScreen(viewModel,
+                                    onCreate = { choosingTemplate = true },
+                                    onEdit = ::edit,
+                                    onOpen = { id ->
+                                        viewModel.selectDashboard(id)
+                                        select(AppDestination.HOME)
+                                    })
+                                null -> when (destination) {
+                                    AppDestination.HOME -> Dashboard(
+                                        viewModel = viewModel,
+                                        immersive = chromeHidden,
+                                        headUnitImmersive = headUnitImmersive,
+                                        onLiveData = { open(AppPage.LIVE) },
+                                        onConnection = { open(AppPage.CONNECTION) },
+                                        onManageDashboards = { open(AppPage.DASHBOARDS) },
+                                        onCreateDashboard = { choosingTemplate = true },
+                                        onEditDashboard = ::edit,
+                                    )
+                                    AppDestination.PERFORMANCE -> TimeSlipScreen(viewModel,
+                                        onOpenHistory = { select(AppDestination.HISTORY) },
+                                        onSessionActiveChange = { performanceActive = it })
+                                    AppDestination.HISTORY -> PerformanceHistoryScreen(viewModel, onStartPerformance = { select(AppDestination.PERFORMANCE) })
+                                    AppDestination.GARAGE -> GarageScreen(viewModel,
+                                        onManageVehicles = { open(AppPage.VEHICLES) },
+                                        onConnection = { open(AppPage.CONNECTION) },
+                                        onDiagnostics = { open(AppPage.DIAGNOSTICS) },
+                                        onLiveData = { open(AppPage.LIVE) })
+                                    AppDestination.SETTINGS -> SettingsScreen(viewModel, onManageDashboards = { open(AppPage.DASHBOARDS) })
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+
+        if (choosingTemplate && !preferences.drivingMode) {
+            DashboardTemplatePicker(
+                onSelect = { edit(it); choosingTemplate = false },
+                onDismiss = { choosingTemplate = false },
+            )
         }
 
         errorMessage?.let { message ->
@@ -359,50 +409,135 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
 }
 
 @Composable
-fun Dashboard(viewModel: MainViewModel, onLiveData: () -> Unit = {}, initiallyManage: Boolean = false, onManagerOpened: () -> Unit = {}) {
-    var managing by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(initiallyManage) { if (initiallyManage) { managing = true; onManagerOpened() } }
+private fun Dashboard(
+    viewModel: MainViewModel,
+    immersive: Boolean,
+    headUnitImmersive: Boolean,
+    onLiveData: () -> Unit,
+    onConnection: () -> Unit,
+    onManageDashboards: () -> Unit,
+    onCreateDashboard: () -> Unit,
+    onEditDashboard: (DashboardConfig) -> Unit,
+) {
     val storageIssues by viewModel.dashboardStorageIssues.collectAsState()
     val workspaceReady by viewModel.dashboardWorkspaceReady.collectAsState()
     val dashboards by viewModel.dashboards.collectAsState()
     val preferences by viewModel.dashboardPreferences.collectAsState()
-    var editingProfile by remember { mutableStateOf<DashboardConfig?>(null) }
+    val connectionState by viewModel.connection.collectAsState()
 
-    val profileBeingEdited = editingProfile
-    when {
-        managing && workspaceReady && profileBeingEdited == null -> WorkspaceManagerScreen(viewModel,
-            onCreate = { editingProfile = DashboardDefaults.newProfile() },
-            onEdit = { editingProfile = it }, onClose = { managing = false })
-        profileBeingEdited != null -> DashboardEditor(
-            config = profileBeingEdited,
-            drivingMode = preferences.drivingMode,
-            onSave = { saved ->
-                viewModel.saveDashboard(saved) { editingProfile = null }
-            },
-            onCancel = { editingProfile = null },
-        )
-
-        else -> Column(Modifier.fillMaxSize()) {
-            if (!preferences.focusMode && !preferences.hudMode) Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("พื้นที่หน้าปัด", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = onLiveData) { Text("ข้อมูลสด") }
-                IconButton(onClick = { managing = true }, enabled = workspaceReady) {
-                    Icon(Icons.Default.DashboardCustomize, contentDescription = "จัดการหน้าปัด")
-                }
-            }
-            if (workspaceReady) {
-                if (dashboards.isEmpty()) {
-                    DashboardProfileEmptyState(onCreate = { editingProfile = DashboardDefaults.newProfile() })
-                } else {
-                    Box(Modifier.weight(1f)) {
-                        DashboardProfilesPager(viewModel = viewModel, pages = dashboards, onEdit = { profile ->
-                            if (storageIssues.any { it.id == profile.id && it.unreadable }) managing = true
-                            else editingProfile = profile
-                        })
+    Column(Modifier.fillMaxSize()) {
+        if (!immersive) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (workspaceReady && dashboards.isNotEmpty()) {
+                    DashboardPicker(
+                        dashboards = dashboards,
+                        selectedId = preferences.selectedDashboardId,
+                        onSelect = { viewModel.selectDashboard(it) },
+                        onManage = onManageDashboards,
+                    )
+                    if (!preferences.drivingMode) {
+                        IconButton(onClick = onCreateDashboard) {
+                            Icon(Icons.Default.Add, contentDescription = "สร้างหน้าปัด")
+                        }
                     }
                 }
+                TextButton(onClick = onLiveData) { Text("ข้อมูลสด") }
+                if (connectionState != ConnectionState.CONNECTED) {
+                    TextButton(onClick = onConnection) { Text("เชื่อมต่อ") }
+                }
             }
+        }
+        if (workspaceReady && dashboards.isEmpty()) {
+            DashboardProfileEmptyState(drivingMode = preferences.drivingMode, onCreate = onCreateDashboard)
+        } else if (workspaceReady) {
+            Box(Modifier.weight(1f)) {
+                DashboardProfilesPager(
+                    viewModel = viewModel,
+                    pages = dashboards,
+                    headUnitImmersive = headUnitImmersive,
+                    onConnection = onConnection,
+                    onEdit = { profile ->
+                        if (storageIssues.any { it.id == profile.id && it.unreadable }) onManageDashboards()
+                        else onEditDashboard(profile)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardPicker(
+    dashboards: List<DashboardConfig>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    onManage: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { expanded = true }) {
+            Text("หน้าปัด")
+            Icon(Icons.Default.ExpandMore, contentDescription = null)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            dashboards.forEach { dashboard ->
+                DropdownMenuItem(
+                    text = { Text(dashboard.name) },
+                    trailingIcon = if (dashboard.id == selectedId) {
+                        { Icon(Icons.Default.CheckCircle, contentDescription = "กำลังใช้งาน") }
+                    } else null,
+                    onClick = { expanded = false; onSelect(dashboard.id) },
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("จัดการหน้าปัด") }, onClick = { expanded = false; onManage() })
+        }
+    }
+}
+
+@Composable
+private fun DashboardTemplatePicker(onSelect: (DashboardConfig) -> Unit, onDismiss: () -> Unit) {
+    val templates = remember { DashboardDefaults.presets() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("สร้างหน้าปัด") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                templates.forEach { template ->
+                    TextButton(
+                        onClick = {
+                            val profile = DashboardDefaults.newProfile(name = template.name)
+                            onSelect(template.copy(id = profile.id, isDefault = false))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(template.name) }
+                }
+                TextButton(
+                    onClick = { onSelect(DashboardDefaults.newProfile()) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("หน้าปัดว่าง") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("ยกเลิก") } },
+    )
+}
+
+@Composable
+private fun DashboardProfileEmptyState(drivingMode: Boolean, onCreate: () -> Unit) {
+    Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
+        if (drivingMode) {
+            Text("จอดรถและปิดโหมดขับรถเพื่อสร้างหน้าปัด", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            NtuEmptyState(
+                title = "หน้าปัดของคุณ",
+                detail = "เลือกแบบพร้อมใช้หรือจัดวางเกจเอง",
+                icon = Icons.Default.Speed,
+                action = "สร้างหน้าปัด",
+                onAction = onCreate,
+            )
         }
     }
 }
@@ -411,6 +546,8 @@ fun Dashboard(viewModel: MainViewModel, onLiveData: () -> Unit = {}, initiallyMa
 private fun DashboardProfilesPager(
     viewModel: MainViewModel,
     pages: List<DashboardConfig>,
+    headUnitImmersive: Boolean,
+    onConnection: () -> Unit,
     onEdit: (DashboardConfig) -> Unit,
 ) {
     val readings by viewModel.readings.collectAsState()
@@ -420,17 +557,21 @@ private fun DashboardProfilesPager(
     val diagnosticOverview by viewModel.diagnosticOverview.collectAsState()
     val stats by viewModel.readingStats.collectAsState()
     val alerts by viewModel.activeAlerts.collectAsState()
-    val initialPage = pages.indexOfFirst { it.id == preferences.selectedDashboardId }.coerceAtLeast(0)
+    val pageIds = remember(pages) { pages.map { it.id } }
+    val selectedId = preferences.selectedDashboardId
+    val initialPage = pageIds.indexOf(selectedId).coerceAtLeast(0)
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { pages.size })
     var controlsVisible by remember(preferences.focusMode) { mutableStateOf(!preferences.focusMode) }
 
-    LaunchedEffect(preferences.selectedDashboardId, pages.size) {
-        val target = pages.indexOfFirst { it.id == preferences.selectedDashboardId }.coerceAtLeast(0)
-        if (target != pagerState.currentPage && target in pages.indices) pagerState.scrollToPage(target)
-    }
-    LaunchedEffect(pagerState.currentPage, pages.size) {
-        pages.getOrNull(pagerState.currentPage)?.let { page ->
-            if (page.id != preferences.selectedDashboardId) viewModel.selectDashboard(page.id)
+    LaunchedEffect(pageIds, selectedId, pagerState) {
+        val target = pageIds.indexOf(selectedId)
+        if (target >= 0 && target != pagerState.settledPage) {
+            pagerState.scrollToPage(target)
+        }
+        snapshotFlow { pagerState.settledPage }.drop(1).collect { page ->
+            pageIds.getOrNull(page)?.let { id ->
+                if (id != selectedId) viewModel.selectDashboard(id)
+            }
         }
     }
     LaunchedEffect(preferences.focusMode, controlsVisible, preferences.controlsAutoHideSeconds) {
@@ -459,7 +600,7 @@ private fun DashboardProfilesPager(
                 pageIndex = page,
                 pageCount = pages.size,
                 controlsVisible = controlsVisible,
-                onConnectionAction = viewModel::toggleConnection,
+                onConnectionAction = onConnection,
                 onEdit = { onEdit(profile) },
                 onEnterFocus = {
                     controlsVisible = true
@@ -481,24 +622,11 @@ private fun DashboardProfilesPager(
             )
         }
 
-        val display = LocalConfiguration.current
-        if (display.screenWidthDp >= 900 && preferences.headUnitImmersive && !preferences.focusMode && !preferences.hudMode) {
+        if (headUnitImmersive && !preferences.focusMode && !preferences.hudMode) {
             TextButton(onClick = { viewModel.setHeadUnitImmersive(false) }, modifier = Modifier.align(Alignment.TopEnd)) { Text("ออกจากเต็มจอ") }
         }
     }
 }
-
-@Composable
-private fun DashboardProfileEmptyState(onCreate: () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
-        NtuEmptyState(
-            title = "หน้าปัดในแบบของคุณ",
-            detail = "เริ่มจากหน้าปัดว่าง เลือกค่าที่อยากดู แล้วจัดวางเกจ สี และขนาดให้เหมาะกับรถของคุณ",
-            icon = Icons.Default.Speed, action = "สร้างโปรไฟล์หน้าปัดแรก", onAction = onCreate,
-        )
-    }
-}
-
 
 private fun ConnectionState.shortLabel(): String = when (this) {
     ConnectionState.DISCONNECTED -> "ยังไม่เชื่อมต่อ"
