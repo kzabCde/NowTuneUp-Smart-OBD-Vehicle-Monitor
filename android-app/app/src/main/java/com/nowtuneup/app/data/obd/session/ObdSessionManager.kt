@@ -30,6 +30,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,7 +73,9 @@ class ObdSessionManager @Inject constructor(
     private val turboEstimator = TurboPressureEstimator()
     private val healthTracker = AdapterHealthTracker()
     private val speedWindow = ArrayDeque<ObdSpeedSample>()
-    private var polling: Job? = null
+    @Volatile private var polling: Job? = null
+    private val diagnosticMutex = Mutex()
+    @Volatile private var diagnosticsActive = false
     private var performanceIndex = 0
     private var latestRpm: Double? = null
     private var latestRpmAtMillis: Long = 0L
@@ -81,7 +87,7 @@ class ObdSessionManager @Inject constructor(
     private var requestedPids: Set<Int>? = DEFAULT_CORE_DEMAND
 
     suspend fun connect(): Result<Unit> {
-        pause()
+        pauseAndJoin()
         _supportedPids.value = emptySet()
         updateSupportFlags(emptySet())
         resetPerformanceTelemetry()
@@ -138,7 +144,7 @@ class ObdSessionManager @Inject constructor(
         if (initialization.value.ecuConnected) {
             vehicleProfiles.saveLastSessionReport(diagnosticReport())
         }
-        pause()
+        pauseAndJoin()
         setPerformanceSampling(false)
         resetPerformanceTelemetry()
         turboEstimator.reset()
@@ -161,14 +167,17 @@ class ObdSessionManager @Inject constructor(
         logger.info("Polling", "Demand updated: $label")
     }
 
+    @Synchronized
     fun startPolling() {
-        if (polling?.isActive == true || connectionState.value != ConnectionState.CONNECTED) return
+        if (diagnosticsActive || polling?.isActive == true || connectionState.value != ConnectionState.CONNECTED) return
+        val previous = polling
         val pollablePids = _supportedPids.value.intersect(TELEMETRY_PIDS)
         if (pollablePids.isEmpty()) return
         var appliedDemand = requestedPids
         val standardScheduler = PidPollingScheduler(pollablePids, PhysicalPidDemand.resolve(appliedDemand, pollablePids))
 
         polling = scope.launch {
+            previous?.join()
             var consecutiveHealthFailures = 0
             var failedSoftRecoveries = 0
             var successfulCommands = 0L
@@ -187,9 +196,9 @@ class ObdSessionManager @Inject constructor(
                         continue
                     }
 
-                    val commandStartedAtMillis = System.currentTimeMillis()
                     val commandSentAtNanos = SystemClock.elapsedRealtimeNanos()
                     var hardFailure: Throwable? = null
+                    var commandSucceeded = false
 
                     try {
                         elm327.requestPid(
@@ -200,6 +209,7 @@ class ObdSessionManager @Inject constructor(
                             val value = reading.value ?: return@onSuccess
                             val responseReceivedAtNanos = SystemClock.elapsedRealtimeNanos()
                             val latencyMillis = ((responseReceivedAtNanos - commandSentAtNanos) / 1_000_000L).coerceAtLeast(0L)
+                            commandSucceeded = true
                             consecutiveHealthFailures = 0
                             failedSoftRecoveries = 0
                             successfulCommands += 1
@@ -215,6 +225,8 @@ class ObdSessionManager @Inject constructor(
                                 persistVehicleProfile(health.recommendedMode.name)
                             }
                         }.onFailure { error ->
+                            currentCoroutineContext().ensureActive()
+                            if (error is CancellationException) throw error
                             _adapterHealth.value = healthTracker.recordFailure()
                             when {
                                 isHardTransportFailure(error) -> hardFailure = error
@@ -246,7 +258,10 @@ class ObdSessionManager @Inject constructor(
 
                     if (consecutiveHealthFailures >= SOFT_RECOVERY_THRESHOLD) {
                         logger.warning("Polling", "ELM327 response stream delayed; running soft resync")
-                        val recovered = runCatching { elm327.recoverLiveSession().isSuccess }.getOrDefault(false)
+                        val recovery = elm327.recoverLiveSession()
+                        currentCoroutineContext().ensureActive()
+                        recovery.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                        val recovered = recovery.isSuccess
                         _adapterHealth.value = healthTracker.recordRecovery()
                         consecutiveHealthFailures = 0
                         if (recovered) {
@@ -257,17 +272,24 @@ class ObdSessionManager @Inject constructor(
                             logger.warning("Polling", "Soft resync did not complete • attempt=$failedSoftRecoveries")
                             delay(RECOVERY_BACKOFF_MILLIS)
                             if (failedSoftRecoveries >= MAX_FAILED_SOFT_RECOVERIES) {
-                                logger.warning("Polling", "Adapter remains slow; adaptive mode will stay conservative")
-                                failedSoftRecoveries = 0
+                                logger.warning("Polling", "Soft recovery limit reached; reconnect required")
+                                transport.disconnect()
+                                break
                             }
                         }
                     }
 
-                    val elapsed = System.currentTimeMillis() - commandStartedAtMillis
-                    val pacing = commandPacingMillis()
-                    if (elapsed < pacing) delay(pacing - elapsed)
+                    val elapsed = ((SystemClock.elapsedRealtimeNanos() - commandSentAtNanos) / 1_000_000L).coerceAtLeast(0L)
+                    val remaining = CommandPacing.remainingDelayMillis(
+                        elapsedMillis = elapsed,
+                        refreshIntervalMillis = refreshIntervalMillis,
+                        health = _adapterHealth.value,
+                        performance = _performanceSampling.value,
+                        succeeded = commandSucceeded,
+                    )
+                    if (remaining > 0) delay(remaining)
 
-                    if (successfulCommands > 0 && successfulCommands % HEALTH_LOG_EVERY_COMMANDS == 0L) {
+                    if (commandSucceeded && successfulCommands % HEALTH_LOG_EVERY_COMMANDS == 0L) {
                         val health = _adapterHealth.value
                         logger.info(
                             "Polling",
@@ -312,9 +334,15 @@ class ObdSessionManager @Inject constructor(
         return slot
     }
 
+    @Synchronized
     fun pause() {
+        // Retain the cancelled job until its transport exchange has unwound.
         polling?.cancel()
-        polling = null
+    }
+
+    private suspend fun pauseAndJoin() {
+        val previous = synchronized(this) { polling?.also { it.cancel() } }
+        previous?.join()
     }
 
     fun setRefreshInterval(intervalMillis: Long) {
@@ -414,15 +442,18 @@ class ObdSessionManager @Inject constructor(
         }
     }
 
-    private suspend fun <T> withPollingPaused(block: suspend () -> Result<T>): Result<T> {
-        val shouldResume = connectionState.value == ConnectionState.CONNECTED
-        pause()
-        return try {
-            block()
-        } finally {
-            if (shouldResume && connectionState.value == ConnectionState.CONNECTED) startPolling()
+    private suspend fun <T> withPollingPaused(block: suspend () -> Result<T>): Result<T> =
+        diagnosticMutex.withLock {
+            val shouldResume = connectionState.value == ConnectionState.CONNECTED
+            diagnosticsActive = true
+            try {
+                pauseAndJoin()
+                block()
+            } finally {
+                diagnosticsActive = false
+                if (shouldResume && connectionState.value == ConnectionState.CONNECTED) startPolling()
+            }
         }
-    }
 
     private fun updateVehicleIdentity(vin: String) {
         val normalized = vin.trim().uppercase()
@@ -484,21 +515,6 @@ class ObdSessionManager @Inject constructor(
     fun shutdown() {
         pause()
         scope.cancel()
-    }
-
-    private fun commandPacingMillis(): Long {
-        val base = when {
-            _performanceSampling.value -> 45L
-            refreshIntervalMillis <= 300L -> 55L
-            refreshIntervalMillis <= 700L -> 80L
-            else -> 120L
-        }
-        val adaptiveFloor = when (_adapterHealth.value.recommendedMode) {
-            AdaptivePollingMode.FAST -> 45L
-            AdaptivePollingMode.BALANCED -> 75L
-            AdaptivePollingMode.STABLE -> 140L
-        }
-        return maxOf(base, adaptiveFloor)
     }
 
     private fun timeoutFor(group: PollingGroup): Long {

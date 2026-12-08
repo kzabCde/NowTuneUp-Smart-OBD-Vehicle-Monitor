@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.nowtuneup.app.data.logging.DiagnosticLogger
 import com.nowtuneup.app.data.obd.elm.Elm327StreamBuffer
@@ -22,6 +23,8 @@ import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -209,34 +212,39 @@ class BluetoothClassicObdTransport @Inject constructor(
         readMutex.withLock {
             receiveBuffer.clear()
             val stream = input ?: return@withLock
-            val startedAt = System.currentTimeMillis()
+            val startedAt = SystemClock.elapsedRealtime()
             var quietSince = startedAt
             var drained = 0
             val chunk = ByteArray(512)
 
             // Cheap ELM327 clones can finish hundreds of milliseconds after the app timeout.
             // Wait for a real quiet window so that a late answer cannot be parsed as the next PID.
-            while (System.currentTimeMillis() - startedAt < MAX_TIMEOUT_RECOVERY_MILLIS) {
-                val available = runCatching { stream.available() }.getOrDefault(0)
+            var quiet = false
+            while (SystemClock.elapsedRealtime() - startedAt < MAX_TIMEOUT_RECOVERY_MILLIS) {
+                currentCoroutineContext().ensureActive()
+                val available = stream.available()
                 if (available > 0) {
-                    val count = runCatching {
-                        runInterruptible { stream.read(chunk, 0, minOf(chunk.size, available)) }
-                    }.getOrDefault(0)
+                    val count = runInterruptible { stream.read(chunk, 0, minOf(chunk.size, available)) }
+                    check(count >= 0) { "Bluetooth socket closed" }
                     if (count > 0) {
                         drained += count
                         lastByteAtMillis = System.currentTimeMillis()
-                        quietSince = lastByteAtMillis
-                    }
+                        quietSince = SystemClock.elapsedRealtime()
+                    } else delay(RECOVERY_POLL_INTERVAL_MILLIS)
                 } else {
-                    val now = System.currentTimeMillis()
-                    if (now - quietSince >= TIMEOUT_QUIET_WINDOW_MILLIS) break
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - quietSince >= TIMEOUT_QUIET_WINDOW_MILLIS) {
+                        quiet = true
+                        break
+                    }
                     delay(RECOVERY_POLL_INTERVAL_MILLIS)
                 }
             }
             receiveBuffer.clear()
+            check(quiet) { "Bluetooth command stream did not become quiet after timeout" }
             logger.warning(
                 "Bluetooth",
-                "Recovered command stream after timeout; discarded $drained late byte(s) after ${System.currentTimeMillis() - startedAt} ms",
+                "Recovered command stream after timeout; discarded $drained late byte(s) after ${SystemClock.elapsedRealtime() - startedAt} ms",
             )
         }
     }
