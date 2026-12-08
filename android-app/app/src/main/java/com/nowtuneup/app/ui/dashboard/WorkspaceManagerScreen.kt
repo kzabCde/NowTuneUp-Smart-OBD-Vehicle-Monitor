@@ -1,6 +1,5 @@
 package com.nowtuneup.app.ui.dashboard
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -10,15 +9,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nowtuneup.app.data.dashboard.DashboardDefaults
 import com.nowtuneup.app.domain.model.DashboardConfig
 import com.nowtuneup.app.presentation.dashboard.MainViewModel
 import com.nowtuneup.app.ui.components.NtuPanel
-import com.nowtuneup.app.ui.components.NtuScreenHeader
 
 /** Workspace actions change dashboard rows only, never vehicle or telemetry history. */
 @Composable
@@ -26,9 +22,10 @@ fun WorkspaceManagerScreen(
     viewModel: MainViewModel,
     onCreate: () -> Unit,
     onEdit: (DashboardConfig) -> Unit,
-    onClose: (() -> Unit)? = null,
+    onOpen: (String) -> Unit,
 ) {
     val dashboards by viewModel.dashboards.collectAsState()
+    val workspaceReady by viewModel.dashboardWorkspaceReady.collectAsState()
     val preferences by viewModel.dashboardPreferences.collectAsState()
     val landingId by viewModel.dashboardLandingId.collectAsState()
     val issues by viewModel.dashboardStorageIssues.collectAsState()
@@ -37,7 +34,6 @@ fun WorkspaceManagerScreen(
     var deleteFailed by remember { mutableStateOf(false) }
     var resetting by remember { mutableStateOf<DashboardConfig?>(null) }
     val locked = preferences.drivingMode
-    if (onClose != null) BackHandler(onBack = onClose)
 
     renaming?.let { dashboard ->
         var name by remember(dashboard.id) { mutableStateOf(dashboard.name) }
@@ -97,20 +93,16 @@ fun WorkspaceManagerScreen(
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                NtuScreenHeader("หน้าปัด", "จัดลำดับและเลือกหน้าปัดที่เปิดก่อนในหน้าหลัก",
-                    modifier = Modifier.weight(1f), eyebrow = "WORKSPACE")
-                if (onClose != null) TextButton(onClick = onClose) { Text("เสร็จแล้ว") }
-            }
-            if (locked) Text("โหมดขับรถเปิดอยู่ จอดรถให้ปลอดภัยและปิดโหมดก่อนแก้ไขหน้าปัด", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(enabled = !locked, onClick = onCreate, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("สร้างหน้าปัด") }
-        }
-        if (dashboards.isEmpty()) item {
-            NtuPanel(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("พื้นที่หน้าปัดของคุณ", style = MaterialTheme.typography.titleMedium)
-                    Text("ยังไม่มีหน้าปัด สร้างจากแม่แบบหรือเลือกเกจเองได้ ข้อมูลรถและผลทดสอบของคุณยังอยู่")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (locked) Text("จอดรถและปิดโหมดขับรถก่อนแก้ไขหน้าปัด", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(enabled = workspaceReady && !locked, onClick = onCreate, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("สร้างหน้าปัด")
                 }
+            }
+        }
+        if (workspaceReady && dashboards.isEmpty()) item {
+            NtuPanel(Modifier.fillMaxWidth()) {
+                Text("ยังไม่มีหน้าปัดที่บันทึก", modifier = Modifier.padding(20.dp))
             }
         }
         itemsIndexed(dashboards, key = { _, dashboard -> dashboard.id }) { index, dashboard ->
@@ -142,8 +134,6 @@ fun WorkspaceManagerScreen(
                                 DropdownMenuItem(text = { Text("เลื่อนขึ้น") }, enabled = index > 0, onClick = { menu = false; viewModel.moveDashboard(dashboard.id, -1) })
                                 DropdownMenuItem(text = { Text("เลื่อนลง") }, enabled = index < dashboards.lastIndex, onClick = { menu = false; viewModel.moveDashboard(dashboard.id, 1) })
                                 DropdownMenuItem(text = { Text("รีเซ็ตจากแม่แบบ") }, onClick = { menu = false; resetting = dashboard })
-                                HorizontalDivider()
-                                DropdownMenuItem(text = { Text("ลบหน้าปัด", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; deleteFailed = false; deleting = dashboard })
                             }
                         }
                     }
@@ -151,8 +141,8 @@ fun WorkspaceManagerScreen(
                         style = MaterialTheme.typography.labelMedium)
                     issue?.let { Text(it.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = !locked && !unreadable, onClick = { onEdit(dashboard) }, modifier = Modifier.weight(1f)) { Text("แก้ไข Widget") }
-                        TextButton(onClick = { viewModel.selectDashboard(dashboard.id); onClose?.invoke() }, modifier = Modifier.weight(1f)) { Text("เปิด") }
+                        OutlinedButton(enabled = !locked && !unreadable, onClick = { onEdit(dashboard) }, modifier = Modifier.weight(1f)) { Text("แก้ไขหน้าปัด") }
+                        TextButton(onClick = { onOpen(dashboard.id) }, modifier = Modifier.weight(1f)) { Text("เปิด") }
                     }
                 }
             }

@@ -1,20 +1,15 @@
 package com.nowtuneup.app.ui.dashboard.components
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.nowtuneup.app.domain.model.displayableReading
 import com.nowtuneup.app.domain.model.DataFreshness
 import com.nowtuneup.app.domain.model.DashboardWidgetConfig
 import com.nowtuneup.app.domain.model.ReadingStats
@@ -31,12 +26,12 @@ fun DrivingDashboardWidget(
     dtcCount: Int?,
     showPeakHold: Boolean,
     showMinMax: Boolean,
+    shiftRpm: Double? = null,
 ) {
-    val protectedReading = displayableReading(reading, freshness)
-    androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
-        androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxSize()) {
-            DashboardWidgetView(config, protectedReading, reduceMotion, dtcCount,
-                stats = stats?.copy(peak = null), freshness = freshness)
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxSize()) {
+            DashboardWidgetView(config, reading, reduceMotion, dtcCount,
+                stats = stats?.copy(peak = null), freshness = freshness, shiftRpm = shiftRpm)
         }
         val footer = listOfNotNull(
             freshnessLabel(freshness).takeIf { freshness != DataFreshness.LIVE },
@@ -45,7 +40,7 @@ fun DrivingDashboardWidget(
         if (footer.isNotEmpty()) Text(footer, Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
             style = MaterialTheme.typography.labelSmall,
             color = if (freshness == DataFreshness.STALE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -8,6 +8,7 @@ import com.nowtuneup.app.data.dashboard.DashboardDefaults
 import com.nowtuneup.app.data.dashboard.DashboardRepository
 import com.nowtuneup.app.data.local.database.NtuDatabase
 import com.nowtuneup.app.domain.model.DashboardConfig
+import com.nowtuneup.app.domain.model.DashboardWidgetType
 import com.nowtuneup.app.presentation.theme.GraphiteTheme
 import com.nowtuneup.app.presentation.theme.NtuTheme
 import com.nowtuneup.app.ui.dashboard.editor.DashboardEditor
@@ -71,6 +72,43 @@ class DashboardEditorDeletionUiTest {
         compose.onNodeWithText("ทำซ้ำ").performClick()
         save()
         assertTrue(checkNotNull(saved).portrait.widgets.isEmpty())
+        assertSurvivesDatabaseReopen(checkNotNull(saved))
+    }
+
+    @Test fun shiftLightSettingsStayInsideTheGaugeWhenChangingPresentation() {
+        val original = profile()
+        var saved: DashboardConfig? = null
+        showEditor(original) { saved = it }
+
+        compose.onNodeWithTag("hud-editor-list").performScrollToNode(hasText("+ เพิ่ม Widget"))
+        compose.onNodeWithText("+ เพิ่ม Widget").performClick()
+        compose.onNodeWithText("Widget Library").assertIsDisplayed()
+        compose.onNodeWithText("Shift Light", substring = true, ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("ความเร็ว").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("ปิด").performScrollTo().performClick()
+
+        openTargetWidget()
+        compose.onNodeWithText("เกจเข็ม").performClick()
+        compose.onNodeWithTag("gauge-shift-light-toggle").performScrollTo().performClick()
+        compose.onNodeWithText("ใช้การตั้งค่า").assertIsNotEnabled()
+        compose.onNodeWithTag("gauge-shift-light-stages")
+            .performScrollTo()
+            .performTextInput("4500,5000,5500")
+        compose.onNodeWithText("ใช้การตั้งค่า").assertIsEnabled().performClick()
+        save()
+
+        fun configured() = checkNotNull(saved).portrait.widgets.first { it.id == "target" }
+        assertEquals(DashboardWidgetType.ANALOG, configured().type)
+        assertTrue(checkNotNull(configured().shiftLight).enabled)
+        assertEquals(listOf(4500.0, 5000.0, 5500.0), configured().shiftLight?.thresholdsRpm)
+
+        openTargetWidget()
+        compose.onNodeWithText("เกจตัวเลข").performClick()
+        compose.onNodeWithText("ใช้การตั้งค่า").performClick()
+        save()
+        assertEquals(DashboardWidgetType.DIGITAL, configured().type)
+        assertEquals(listOf(4500.0, 5000.0, 5500.0), configured().shiftLight?.thresholdsRpm)
+        assertEquals(original.portrait.widgets.map { it.id }, checkNotNull(saved).portrait.widgets.map { it.id })
         assertSurvivesDatabaseReopen(checkNotNull(saved))
     }
 

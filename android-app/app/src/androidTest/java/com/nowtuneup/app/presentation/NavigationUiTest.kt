@@ -6,9 +6,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.nowtuneup.app.MainActivity
 import com.nowtuneup.app.presentation.theme.*
 import com.nowtuneup.app.ui.navigation.*
 import org.junit.Rule
@@ -36,5 +38,23 @@ class NavigationUiTest {
         } }
         compose.onNodeWithContentDescription("Home").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Performance").assertIsSelected()
+    }
+}
+
+class DashboardNavigationUiTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun connectionFromLiveDataReturnsToLiveDataThenHome() {
+        compose.onNodeWithText("ข้อมูลสด").performClick()
+        compose.onNodeWithText("ตั้งค่าการเชื่อมต่อ").performClick()
+        compose.onNodeWithText("เชื่อมต่อรถของคุณ").assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("กลับ").performClick()
+        compose.onNodeWithText("ตั้งค่าการเชื่อมต่อ").assertIsDisplayed()
+
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("ข้อมูลสด").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Home").assertIsSelected()
+        compose.onNodeWithContentDescription("กลับ").assertDoesNotExist()
     }
 }

@@ -21,13 +21,15 @@ object DerivedPids {
 }
 
 object StandardPids {
+    const val ENGINE_RPM = 0x0C
+
     private fun pct(a: List<Int>) = a[0] * 100.0 / 255
 
     val all = listOf(
         ObdPidDefinition(1, 0x04, "Engine load", "%", 0.0, 100.0, 1, ::pct),
         ObdPidDefinition(1, 0x05, "Coolant temperature", "°C", -40.0, 215.0, 1) { it[0] - 40.0 },
         ObdPidDefinition(1, DerivedPids.MAP, "Intake manifold absolute pressure", "kPa", 0.0, 255.0, 1) { it[0].toDouble() },
-        ObdPidDefinition(1, 0x0C, "Engine RPM", "rpm", 0.0, 16383.75, 2) { (it[0] * 256 + it[1]) / 4.0 },
+        ObdPidDefinition(1, ENGINE_RPM, "Engine RPM", "rpm", 0.0, 16383.75, 2) { (it[0] * 256 + it[1]) / 4.0 },
         ObdPidDefinition(1, 0x0D, "Vehicle speed", "km/h", 0.0, 255.0, 1) { it[0].toDouble() },
         ObdPidDefinition(1, 0x0F, "Intake air temperature", "°C", -40.0, 215.0, 1) { it[0] - 40.0 },
         ObdPidDefinition(1, 0x10, "Mass air flow", "g/s", 0.0, 655.35, 2) { (it[0] * 256 + it[1]) / 100.0 },

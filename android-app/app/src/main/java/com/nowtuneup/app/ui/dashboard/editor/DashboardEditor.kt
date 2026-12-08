@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,8 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -39,12 +39,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -57,6 +59,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,14 +77,17 @@ import com.nowtuneup.app.domain.model.DashboardLayout
 import com.nowtuneup.app.domain.model.DashboardWidgetConfig
 import com.nowtuneup.app.domain.model.DashboardWidgetType
 import com.nowtuneup.app.domain.model.DisplayUnit
+import com.nowtuneup.app.domain.model.GaugeStyle
 import com.nowtuneup.app.domain.model.HUD_CANVAS_COLUMNS
 import com.nowtuneup.app.domain.model.HUD_CANVAS_ROWS
+import com.nowtuneup.app.domain.model.ShiftLightConfig
 import com.nowtuneup.app.domain.model.ThemeConfig
 import com.nowtuneup.app.domain.model.VehicleReading
 import com.nowtuneup.app.domain.model.WarningThreshold
 import com.nowtuneup.app.domain.model.primaryGaugeTypes
 import com.nowtuneup.app.domain.model.primaryGaugePresentation
-import com.nowtuneup.app.ui.components.NtuScreenHeader
+import com.nowtuneup.app.domain.model.premiumGaugePreset
+import com.nowtuneup.app.domain.model.userVisibleGaugeStyles
 import com.nowtuneup.app.ui.dashboard.components.DashboardWidgetView
 import kotlin.math.roundToInt
 
@@ -98,6 +106,7 @@ fun DashboardEditor(
     var draft by remember(config) { mutableStateOf(config.copy(isDefault = false)) }
     var orientation by remember { mutableStateOf(EditorOrientation.PORTRAIT) }
     var selectedWidgetId by remember { mutableStateOf<String?>(null) }
+    var propertiesWidgetId by remember { mutableStateOf<String?>(null) }
     var showLibrary by remember { mutableStateOf(false) }
     var clearCanvas by remember { mutableStateOf(false) }
     var pendingPreset by remember { mutableStateOf<DashboardConfig?>(null) }
@@ -126,6 +135,11 @@ fun DashboardEditor(
         redoStack = redoStack.dropLast(1)
         draft = next
         selectedWidgetId = null
+    }
+
+    fun editWidget(id: String) {
+        selectedWidgetId = id
+        propertiesWidgetId = id
     }
 
     val activeLayout = draft.layout(orientation)
@@ -187,46 +201,48 @@ fun DashboardEditor(
 
     if (showLibrary) {
         WidgetLibrarySheet(
-            layout = activeLayout,
             onDismiss = { showLibrary = false },
             onAdd = { source, type ->
                 val placed = createWidgetFromSource(source, type, activeLayout)
                 commit(draft.withLayout(orientation, activeLayout.copy(widgets = activeLayout.widgets + placed)))
-                selectedWidgetId = placed.id
                 showLibrary = false
+                editWidget(placed.id)
             },
         )
     }
 
-    selectedWidgetId?.let { id ->
+    propertiesWidgetId?.let { id ->
         activeLayout.widgets.firstOrNull { it.id == id }?.let { widget ->
-            WidgetPropertiesSheet(
-                widget = widget,
-                layout = activeLayout,
-                onDismiss = { selectedWidgetId = null },
-                onApply = { changed ->
-                    commit(draft.updateWidget(orientation, changed))
-                    selectedWidgetId = null
-                },
-                onDelete = {
-                    commit(draft.withLayout(
-                        orientation,
-                        activeLayout.removeWidget(widget.id),
-                    ))
-                    selectedWidgetId = null
-                },
-                onDuplicate = {
-                    val duplicate = widget.copy(
-                        id = "${widget.id}-copy-${java.util.UUID.randomUUID()}",
-                        canvasX = (widget.canvasX + 1).coerceAtMost((activeLayout.columns - widget.canvasWidth).coerceAtLeast(0)),
-                        canvasY = (widget.canvasY + 1).coerceAtMost((activeLayout.rows - widget.canvasHeight).coerceAtLeast(0)),
-                        zIndex = ((activeLayout.widgets.maxOfOrNull { it.zIndex } ?: 0) + 1).coerceAtMost(10_000),
-                        locked = false,
-                    )
-                    commit(draft.withLayout(orientation, activeLayout.copy(widgets = activeLayout.widgets + duplicate)))
-                    selectedWidgetId = duplicate.id
-                },
-            )
+            key(widget.id) {
+                WidgetPropertiesSheet(
+                    widget = widget,
+                    layout = activeLayout,
+                    onDismiss = { propertiesWidgetId = null },
+                    onApply = { changed ->
+                        commit(draft.updateWidget(orientation, changed))
+                        propertiesWidgetId = null
+                    },
+                    onDelete = {
+                        commit(draft.withLayout(
+                            orientation,
+                            activeLayout.removeWidget(widget.id),
+                        ))
+                        selectedWidgetId = null
+                        propertiesWidgetId = null
+                    },
+                    onDuplicate = {
+                        val duplicate = widget.copy(
+                            id = "${widget.id}-copy-${java.util.UUID.randomUUID()}",
+                            canvasX = (widget.canvasX + 1).coerceAtMost((activeLayout.columns - widget.canvasWidth).coerceAtLeast(0)),
+                            canvasY = (widget.canvasY + 1).coerceAtMost((activeLayout.rows - widget.canvasHeight).coerceAtLeast(0)),
+                            zIndex = ((activeLayout.widgets.maxOfOrNull { it.zIndex } ?: 0) + 1).coerceAtMost(10_000),
+                            locked = false,
+                        )
+                        commit(draft.withLayout(orientation, activeLayout.copy(widgets = activeLayout.widgets + duplicate)))
+                        editWidget(duplicate.id)
+                    },
+                )
+            }
         }
     }
 
@@ -272,35 +288,6 @@ fun DashboardEditor(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                NtuScreenHeader(
-                    "ออกแบบ HUD ของคุณ",
-                    "เลือก Widget แล้วลาก วาง ปรับขนาด ซ้อนชั้น และบันทึกเป็นโปรไฟล์ได้อิสระ",
-                    eyebrow = "CUSTOM HUD · 12×24 CANVAS",
-                )
-            }
-
-            item {
-                Text("แม่แบบหน้าปัด · สำเนาที่แก้ไขได้")
-                ScrollableChips {
-                    DashboardDefaults.presets().forEach { preset ->
-                        OutlinedButton(onClick = {
-                            if (draft.portrait.widgets.isEmpty() && draft.landscape.widgets.isEmpty()) commit(preset.copy(id = draft.id, name = draft.name, isDefault = false))
-                            else pendingPreset = preset
-                        }) { Text(preset.name) }
-                    }
-                }
-            }
-            item {
-                OutlinedTextField(
-                    value = draft.name,
-                    onValueChange = { commit(draft.copy(name = it.take(40))) },
-                    label = { Text("ชื่อโปรไฟล์") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-            }
-
-            item {
                 ScrollableChips {
                     EditorOrientation.entries.forEach { item ->
                         FilterChip(
@@ -322,12 +309,29 @@ fun DashboardEditor(
             }
 
             item {
-                Text("ตัวอย่างเลย์เอาต์ · ค่าสาธิต ไม่ใช่ข้อมูลรถ", style = MaterialTheme.typography.labelSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = { showLibrary = true }, enabled = activeLayout.widgets.size < 64, modifier = Modifier.weight(1f)) {
+                        Text("+ เพิ่ม Widget")
+                    }
+                    OutlinedButton(
+                        onClick = { clearCanvas = true },
+                        enabled = activeLayout.widgets.isNotEmpty(),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("ล้าง Canvas") }
+                }
+            }
+
+            item {
+                SectionTitle(
+                    "ตัวอย่างหน้าปัด · ค่าสาธิต",
+                    "แตะเกจเพื่อแก้ไข หรือลากเกจเพื่อจัดตำแหน่ง จับมุมขวาล่างของเกจที่เลือกเพื่อปรับขนาด",
+                )
                 HudCanvasEditor(
                     layout = activeLayout,
                     orientation = orientation,
                     selectedWidgetId = selectedWidgetId,
                     onSelect = { selectedWidgetId = it },
+                    onEdit = ::editWidget,
                     onMove = { id, dx, dy ->
                         val widget = activeLayout.widgets.firstOrNull { it.id == id } ?: return@HudCanvasEditor
                         if (!widget.locked) {
@@ -347,26 +351,11 @@ fun DashboardEditor(
                 )
             }
 
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { showLibrary = true }, enabled = activeLayout.widgets.size < 64, modifier = Modifier.weight(1f)) {
-                        Text("+ เพิ่ม Widget")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            clearCanvas = true
-                        },
-                        enabled = activeLayout.widgets.isNotEmpty(),
-                        modifier = Modifier.weight(1f),
-                    ) { Text("ล้าง Canvas") }
-                }
-            }
-
-            item {
+            if (activeLayout.widgets.isNotEmpty()) item {
                 SectionTitle("Widget ในหน้านี้", "เลือกแก้ไขหรือจัดลำดับชั้นโดยไม่ต้องแตะ Widget ที่ซ้อนกัน")
                 activeLayout.widgets.sortedBy { it.zIndex }.forEach { widget ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { selectedWidgetId = widget.id }, modifier = Modifier.weight(1f)) {
+                        TextButton(onClick = { editWidget(widget.id) }, modifier = Modifier.weight(1f)) {
                             Text(widget.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
                         TextButton(onClick = { commit(draft.withLayout(orientation, activeLayout.moveWidget(widget.id, -1))) }) { Text("ขึ้น") }
@@ -376,7 +365,29 @@ fun DashboardEditor(
             }
 
             item {
-                SectionTitle("พื้นหลังโปรไฟล์", "เลือกพื้นหลังหน้าปัด โดยเกจใช้ระบบสีที่อ่านง่ายร่วมกัน")
+                OutlinedTextField(
+                    value = draft.name,
+                    onValueChange = { commit(draft.copy(name = it.take(40))) },
+                    label = { Text("ชื่อโปรไฟล์") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+            }
+
+            item {
+                SheetTitle("แม่แบบหน้าปัด")
+                ScrollableChips {
+                    DashboardDefaults.presets().forEach { preset ->
+                        OutlinedButton(onClick = {
+                            if (draft.portrait.widgets.isEmpty() && draft.landscape.widgets.isEmpty()) commit(preset.copy(id = draft.id, name = draft.name, isDefault = false))
+                            else pendingPreset = preset
+                        }) { Text(preset.name) }
+                    }
+                }
+            }
+
+            item {
+                SheetTitle("พื้นหลังโปรไฟล์")
                 ScrollableChips {
                     DashboardDefaults.themes.forEach { theme ->
                         FilterChip(
@@ -415,10 +426,12 @@ private fun HudCanvasEditor(
     orientation: EditorOrientation,
     selectedWidgetId: String?,
     onSelect: (String) -> Unit,
+    onEdit: (String) -> Unit,
     onMove: (String, Int, Int) -> Unit,
     onResize: (String, Int, Int) -> Unit,
 ) {
     val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentOnEdit by rememberUpdatedState(onEdit)
     val currentOnMove by rememberUpdatedState(onMove)
     val currentOnResize by rememberUpdatedState(onResize)
     val aspect = if (orientation == EditorOrientation.PORTRAIT) 9f / 16f else 16f / 9f
@@ -474,7 +487,7 @@ private fun HudCanvasEditor(
                             color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.18f),
                             shape = MaterialTheme.shapes.medium,
                         )
-                        .clickable { currentOnSelect(widget.id) }
+                        .clickable(role = Role.Button, onClickLabel = "แก้ไข ${widget.title}") { currentOnEdit(widget.id) }
                         .pointerInput(widget.id, widget.locked, cellWidthPx, cellHeightPx) {
                             if (!widget.locked) {
                                 detectDragGestures(
@@ -497,11 +510,13 @@ private fun HudCanvasEditor(
                             }
                         },
                 ) {
+                    val sampleRpm = previewRpm(widget)
                     DashboardWidgetView(
                         config = widget,
-                        reading = previewReading(widget),
+                        reading = previewReading(widget, sampleRpm),
                         reduceMotion = true,
                         dtcCount = if (widget.type == DashboardWidgetType.DTC_CARD) 2 else 0,
+                        shiftRpm = sampleRpm,
                     )
 
                     if (selected) {
@@ -565,60 +580,52 @@ private fun HudCanvasEditor(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WidgetLibrarySheet(
-    layout: DashboardLayout,
     onDismiss: () -> Unit,
     onAdd: (DashboardWidgetConfig, DashboardWidgetType) -> Unit,
 ) {
-    var type by remember { mutableStateOf(DashboardWidgetType.DIGITAL) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    var addChart by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Widget Library", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
-            Text("เลือกเครื่องมือก่อน แล้วเลือกข้อมูล OBD ที่ต้องการแสดง", color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-            listOf(
-                "Gauges" to primaryGaugeTypes,
-                "Telemetry" to listOf(DashboardWidgetType.LINE_CHART),
-            ).forEach { (category, types) ->
-                Text(category, style = MaterialTheme.typography.labelLarge)
-                ScrollableChips {
-                    types.forEach { candidate -> FilterChip(selected = type == candidate,
-                        onClick = { type = candidate }, label = { Text(candidate.label()) }) }
-                }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Widget Library", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+                TextButton(onClick = onDismiss) { Text("ปิด") }
+            }
+            Text("เลือกค่าที่ต้องการแสดง แล้วปรับหน้าตาในตัวอย่าง", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !addChart, onClick = { addChart = false }, label = { Text("เกจ") })
+                FilterChip(selected = addChart, onClick = { addChart = true }, label = { Text("กราฟสด") })
             }
 
             DashboardDefaults.widgetCatalog
-                .filter { it.type != DashboardWidgetType.DTC_CARD }
+                .filter { it.pid >= 0 && it.type != DashboardWidgetType.SHIFT_LIGHT }
                 .forEach { source ->
+                    val type = if (addChart) {
+                        DashboardWidgetType.LINE_CHART
+                    } else {
+                        primaryGaugeTypes.firstOrNull { it.primaryGaugePresentation() == source.type.primaryGaugePresentation() }
+                            ?: DashboardWidgetType.DIGITAL
+                    }
                     OutlinedButton(
                         onClick = { onAdd(source, type) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(Modifier.fillMaxWidth()) {
                             Text(source.title, fontWeight = FontWeight.Bold)
-                            Text(
-                                "${source.unit.label()} · PID ${if (source.pid >= 0) "0x%02X".format(source.pid) else "derived"}",
-                                style = MaterialTheme.typography.labelSmall,
-                            )
+                            Text(source.unit.label(), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
 
-            OutlinedButton(onClick = { onAdd(DashboardDefaults.widgetCatalog.first { it.pid == 0x0C }, DashboardWidgetType.SHIFT_LIGHT) }) { Text("Performance · RPM shift lights") }
-            HorizontalDivider()
-            DashboardDefaults.widgetCatalog.firstOrNull { it.type == DashboardWidgetType.DTC_CARD }?.let { dtc ->
+            if (!addChart) DashboardDefaults.widgetCatalog.firstOrNull { it.type == DashboardWidgetType.DTC_CARD }?.let { dtc ->
+                HorizontalDivider()
                 OutlinedButton(
                     onClick = { onAdd(dtc, DashboardWidgetType.DTC_CARD) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("เพิ่ม DTC Status") }
             }
-            Text(
-                "เพิ่มข้อมูลชนิดเดียวกันหลาย Widget ได้ เช่น RPM แบบเข็ม + ตัวเลข + กราฟพร้อมกัน โดยระบบ OBD จะอ่าน PID เพียงชุดเดียว",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
@@ -641,196 +648,261 @@ private fun WidgetPropertiesSheet(
     var warningHigh by remember(widget) { mutableStateOf(widget.threshold.warningHigh?.toString().orEmpty()) }
     var criticalLow by remember(widget) { mutableStateOf(widget.threshold.criticalLow?.toString().orEmpty()) }
     var criticalHigh by remember(widget) { mutableStateOf(widget.threshold.criticalHigh?.toString().orEmpty()) }
+    val savedShiftLight = widget.shiftLight ?: ShiftLightConfig()
+    var shiftEnabled by remember(widget) { mutableStateOf(savedShiftLight.enabled) }
+    var shiftStages by remember(widget) { mutableStateOf(savedShiftLight.thresholdsRpm.joinToString(", ")) }
+    var shiftRedline by remember(widget) { mutableStateOf(savedShiftLight.redlineRpm?.toString().orEmpty()) }
+    var shiftIntensity by remember(widget) { mutableStateOf(savedShiftLight.intensity) }
+    val isGauge = draft.type.primaryGaugePresentation() != null
+    val rawStages = if (shiftStages.isBlank()) emptyList() else shiftStages.split(",")
+    val stages = rawStages.mapNotNull { it.trim().toDoubleOrNull() }
+    val shiftLight = ShiftLightConfig(shiftEnabled, stages, shiftRedline.toDoubleOrNull(), shiftIntensity)
+    val validShiftLight = shiftLight.valid() && stages.size == rawStages.size &&
+        (shiftRedline.isBlank() || shiftLight.redlineRpm != null)
+    val configuredShiftLight = when {
+        !isGauge -> null
+        !validShiftLight -> widget.shiftLight?.copy(enabled = false)
+        shiftLight == ShiftLightConfig() && widget.shiftLight == null -> null
+        else -> shiftLight
+    }
+    val minimum = scaleMin.toDoubleOrNull()?.takeIf { it.isFinite() }
+    val maximum = scaleMax.toDoubleOrNull()?.takeIf { it.isFinite() }
+    val validScale = (scaleMin.isBlank() && scaleMax.isBlank()) ||
+        (minimum != null && maximum != null && maximum > minimum)
+    val validWarnings = listOf(warningLow, warningHigh, criticalLow, criticalHigh)
+        .all { it.isBlank() || it.toDoubleOrNull()?.isFinite() == true }
+    val preview = draft.copy(
+        scaleMinimum = minimum.takeIf { validScale },
+        scaleMaximum = maximum.takeIf { validScale },
+        threshold = WarningThreshold(
+            warningLow = warningLow.toDoubleOrNull()?.takeIf { it.isFinite() },
+            warningHigh = warningHigh.toDoubleOrNull()?.takeIf { it.isFinite() },
+            criticalLow = criticalLow.toDoubleOrNull()?.takeIf { it.isFinite() },
+            criticalHigh = criticalHigh.toDoubleOrNull()?.takeIf { it.isFinite() },
+        ),
+        shiftLight = configuredShiftLight,
+    )
 
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false },
         title = { Text("ลบ Widget นี้?") }, text = { Text("ลบเฉพาะ Widget นี้ ข้อมูลที่บันทึกไว้ไม่ถูกลบ และย้อนกลับได้ก่อนบันทึก") },
         confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("ลบ Widget") } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("ยกเลิก") } })
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("Widget Properties", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Widget Properties", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
 
-            OutlinedTextField(
-                value = draft.title,
-                onValueChange = { draft = draft.copy(title = it.take(40)) },
-                label = { Text("ชื่อ Widget") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-
-            if (draft.pid >= 0 && draft.type != DashboardWidgetType.SHIFT_LIGHT) {
-                SheetTitle("Telemetry source")
-                ScrollableChips {
-                    DashboardDefaults.widgetCatalog.filter { it.pid >= 0 }.forEach { source ->
-                        FilterChip(selected = source.pid == draft.pid, onClick = {
-                            draft = draft.copy(pid = source.pid, unit = source.unit, shiftLight = null)
-                            scaleMin = source.scaleMinimum?.toString().orEmpty(); scaleMax = source.scaleMaximum?.toString().orEmpty()
-                            warningLow = ""; warningHigh = ""; criticalLow = ""; criticalHigh = ""
-                        }, label = { Text(source.title) })
+                if (draft.pid >= 0) ScrollableChips {
+                    (primaryGaugeTypes + DashboardWidgetType.LINE_CHART).forEach { candidate ->
+                        FilterChip(
+                            selected = draft.type == candidate || (candidate in primaryGaugeTypes && draft.type.primaryGaugePresentation() == candidate.primaryGaugePresentation()),
+                            onClick = { draft = draft.copy(type = candidate) },
+                            label = { Text(candidate.label()) },
+                        )
                     }
                 }
-            }
-            SheetTitle("รูปแบบ")
-            ScrollableChips {
-                val compatibleTypes = if (draft.pid < 0) {
-                    listOf(DashboardWidgetType.DTC_CARD)
-                } else {
-                    primaryGaugeTypes + listOf(DashboardWidgetType.LINE_CHART) + if (draft.pid == 0x0C) listOf(DashboardWidgetType.SHIFT_LIGHT) else emptyList()
+
+                if (isGauge) {
+                    Text("ตัวอย่างเกจ · ค่าสาธิต", style = MaterialTheme.typography.labelMedium)
+                    Box(Modifier.fillMaxWidth().height(192.dp), contentAlignment = Alignment.Center) {
+                        val sampleRpm = previewRpm(preview)
+                        DashboardWidgetView(
+                            config = preview,
+                            reading = previewReading(preview, sampleRpm),
+                            reduceMotion = true,
+                            dtcCount = null,
+                            shiftRpm = sampleRpm,
+                        )
+                    }
+                    SheetTitle("สไตล์เกจ")
+                    ScrollableChips {
+                        userVisibleGaugeStyles.filter { it != GaugeStyle.CUSTOM || widget.gaugeStyle == GaugeStyle.CUSTOM }.forEach { style ->
+                            FilterChip(
+                                selected = draft.gaugeStyle == style,
+                                onClick = { draft = draft.changeGaugeStyle(style, widget) },
+                                label = { Text(style.label()) },
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            SheetTitle("Shift Light")
+                            Text("แสดงไฟบนเกจนี้ตามรอบเครื่อง (RPM) ที่ตั้งไว้", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(
+                            checked = shiftEnabled,
+                            onCheckedChange = { shiftEnabled = it },
+                            modifier = Modifier.testTag("gauge-shift-light-toggle").semantics { contentDescription = "Shift Light" },
+                        )
+                    }
+                    if (shiftEnabled) {
+                        OutlinedTextField(
+                            value = shiftStages,
+                            onValueChange = { shiftStages = it },
+                            label = { Text("ลำดับรอบ (RPM)") },
+                            supportingText = { Text("ใส่ได้สูงสุด 12 ค่า เรียงจากต่ำไปสูง คั่นด้วยจุลภาค เช่น 4500,5000,5500") },
+                            isError = !validShiftLight,
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("gauge-shift-light-stages"),
+                        )
+                        NumberField(
+                            "รอบไฟแดง (RPM) · ไม่บังคับ",
+                            shiftRedline,
+                            supportingText = "ถ้าระบุ ให้ใช้ค่าเท่ากับหรือสูงกว่ารอบขั้นสุดท้าย",
+                        ) { shiftRedline = it }
+                        Text("ความสว่าง Shift Light ${(shiftIntensity * 100).roundToInt()}%")
+                        Slider(value = shiftIntensity, onValueChange = { shiftIntensity = it })
+                    }
+                    HorizontalDivider()
                 }
-                compatibleTypes.forEach { candidate ->
+
+                OutlinedTextField(
+                    value = draft.title,
+                    onValueChange = { draft = draft.copy(title = it.take(40)) },
+                    label = { Text("ชื่อ Widget") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+
+                if (draft.pid >= 0) {
+                    SheetTitle("ข้อมูลที่แสดง")
+                    ScrollableChips {
+                        val sources = DashboardDefaults.widgetCatalog.filter { it.pid >= 0 && it.type != DashboardWidgetType.SHIFT_LIGHT }
+                        val currentSource = sources.firstOrNull { it.pid == draft.pid }
+                        sources.forEach { source ->
+                            FilterChip(selected = source.pid == draft.pid, onClick = {
+                                if (source.pid != draft.pid) {
+                                    val title = if (draft.title == currentSource?.title) source.title else draft.title
+                                    draft = draft.copy(pid = source.pid, unit = source.unit, title = title)
+                                    scaleMin = source.scaleMinimum?.toString().orEmpty()
+                                    scaleMax = source.scaleMaximum?.toString().orEmpty()
+                                    warningLow = source.threshold.warningLow?.toString().orEmpty()
+                                    warningHigh = source.threshold.warningHigh?.toString().orEmpty()
+                                    criticalLow = source.threshold.criticalLow?.toString().orEmpty()
+                                    criticalHigh = source.threshold.criticalHigh?.toString().orEmpty()
+                                }
+                            }, label = { Text(source.title) })
+                        }
+                    }
+                }
+
+                SheetTitle("ขนาดและตำแหน่ง")
+                Text("ตำแหน่ง X ${draft.canvasX} · Y ${draft.canvasY}")
+                Text("กว้าง ${draft.canvasWidth} / ${layout.columns}")
+                Slider(
+                    value = draft.canvasWidth.toFloat(),
+                    onValueChange = {
+                        val width = it.roundToInt().coerceIn(2, layout.columns)
+                        draft = draft.copy(canvasWidth = width, canvasX = draft.canvasX.coerceAtMost(layout.columns - width))
+                    },
+                    valueRange = 2f..layout.columns.toFloat(),
+                )
+                Text("สูง ${draft.canvasHeight} / ${layout.rows}")
+                Slider(
+                    value = draft.canvasHeight.toFloat(),
+                    onValueChange = {
+                        val height = it.roundToInt().coerceIn(2, layout.rows)
+                        draft = draft.copy(canvasHeight = height, canvasY = draft.canvasY.coerceAtMost(layout.rows - height))
+                    },
+                    valueRange = 2f..layout.rows.toFloat(),
+                )
+
+                ScrollableChips {
                     FilterChip(
-                        selected = draft.type == candidate || (candidate in primaryGaugeTypes && draft.type.primaryGaugePresentation() == candidate.primaryGaugePresentation()),
-                        onClick = { draft = draft.copy(type = candidate) },
-                        label = { Text(candidate.label()) },
+                        selected = draft.locked,
+                        onClick = { draft = draft.copy(locked = !draft.locked) },
+                        label = { Text("ล็อกตำแหน่ง") },
+                    )
+                    FilterChip(
+                        selected = draft.showLabel,
+                        onClick = { draft = draft.copy(showLabel = !draft.showLabel) },
+                        label = { Text("ชื่อ") },
+                    )
+                    FilterChip(
+                        selected = draft.showUnit,
+                        onClick = { draft = draft.copy(showUnit = !draft.showUnit) },
+                        label = { Text("หน่วย") },
                     )
                 }
-            }
 
-            SheetTitle("ขนาดและตำแหน่ง")
-            Text("ตำแหน่ง X ${draft.canvasX} · Y ${draft.canvasY}")
-            Text("กว้าง ${draft.canvasWidth} / ${layout.columns}")
-            Slider(
-                value = draft.canvasWidth.toFloat(),
-                onValueChange = {
-                    val width = it.roundToInt().coerceIn(2, layout.columns)
-                    draft = draft.copy(canvasWidth = width, canvasX = draft.canvasX.coerceAtMost(layout.columns - width))
-                },
-                valueRange = 2f..layout.columns.toFloat(),
-            )
-            Text("สูง ${draft.canvasHeight} / ${layout.rows}")
-            Slider(
-                value = draft.canvasHeight.toFloat(),
-                onValueChange = {
-                    val height = it.roundToInt().coerceIn(2, layout.rows)
-                    draft = draft.copy(canvasHeight = height, canvasY = draft.canvasY.coerceAtMost(layout.rows - height))
-                },
-                valueRange = 2f..layout.rows.toFloat(),
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = draft.locked,
-                    onClick = { draft = draft.copy(locked = !draft.locked) },
-                    label = { Text(if (draft.locked) "ล็อกตำแหน่ง" else "ปลดล็อก") },
+                Text("ความโปร่งใส ${(draft.opacity * 100).roundToInt()}%")
+                Slider(
+                    value = draft.opacity,
+                    onValueChange = { draft = draft.copy(opacity = it.coerceIn(0.20f, 1f)) },
+                    valueRange = 0.20f..1f,
                 )
-                FilterChip(
-                    selected = draft.showLabel,
-                    onClick = { draft = draft.copy(showLabel = !draft.showLabel) },
-                    label = { Text("ชื่อ") },
-                )
-                FilterChip(
-                    selected = draft.showUnit,
-                    onClick = { draft = draft.copy(showUnit = !draft.showUnit) },
-                    label = { Text("หน่วย") },
-                )
-            }
 
-            Text("ความโปร่งใส ${(draft.opacity * 100).roundToInt()}%")
-            Slider(
-                value = draft.opacity,
-                onValueChange = { draft = draft.copy(opacity = it.coerceIn(0.20f, 1f)) },
-                valueRange = 0.20f..1f,
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { draft = draft.copy(zIndex = (draft.zIndex - 1).coerceAtLeast(0)) },
-                    modifier = Modifier.weight(1f),
-                ) { Text("ส่งไปหลัง") }
-                OutlinedButton(
-                    onClick = { draft = draft.copy(zIndex = (draft.zIndex + 1).coerceAtMost(10_000)) },
-                    modifier = Modifier.weight(1f),
-                ) { Text("นำมาหน้า") }
-            }
-
-            SheetTitle("หน่วยและตัวเลข")
-            ScrollableChips {
-                com.nowtuneup.app.util.UnitConverter.compatibleUnits(draft.unit).forEach { unit ->
-                    FilterChip(
-                        selected = draft.unit == unit,
-                        onClick = {
-                            val from = draft.unit
-                            fun converted(text: String) = text.toDoubleOrNull()?.let { com.nowtuneup.app.util.UnitConverter.convert(it, from, unit).toString() }.orEmpty()
-                            scaleMin = converted(scaleMin); scaleMax = converted(scaleMax)
-                            warningLow = converted(warningLow); warningHigh = converted(warningHigh)
-                            criticalLow = converted(criticalLow); criticalHigh = converted(criticalHigh)
-                            draft = draft.copy(unit = unit)
-                        },
-                        label = { Text(unit.label().ifBlank { "ไม่มี" }) },
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { draft = draft.copy(zIndex = (draft.zIndex - 1).coerceAtLeast(0)) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("ส่งไปหลัง") }
+                    OutlinedButton(
+                        onClick = { draft = draft.copy(zIndex = (draft.zIndex + 1).coerceAtMost(10_000)) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("นำมาหน้า") }
                 }
+
+                SheetTitle("หน่วยและตัวเลข")
+                ScrollableChips {
+                    com.nowtuneup.app.util.UnitConverter.compatibleUnits(draft.unit).forEach { unit ->
+                        FilterChip(
+                            selected = draft.unit == unit,
+                            onClick = {
+                                val from = draft.unit
+                                fun converted(text: String) = text.toDoubleOrNull()?.let { com.nowtuneup.app.util.UnitConverter.convert(it, from, unit).toString() }.orEmpty()
+                                scaleMin = converted(scaleMin); scaleMax = converted(scaleMax)
+                                warningLow = converted(warningLow); warningHigh = converted(warningHigh)
+                                criticalLow = converted(criticalLow); criticalHigh = converted(criticalHigh)
+                                draft = draft.copy(unit = unit)
+                            },
+                            label = { Text(unit.label().ifBlank { "ไม่มี" }) },
+                        )
+                    }
+                }
+                Text("ทศนิยม ${draft.decimals}")
+                Slider(
+                    value = draft.decimals.toFloat(),
+                    onValueChange = { draft = draft.copy(decimals = it.roundToInt().coerceIn(0, 3)) },
+                    valueRange = 0f..3f,
+                    steps = 2,
+                )
+                Text("ขนาดตัวเลข ${draft.valueSize}")
+                Slider(
+                    value = draft.valueSize.toFloat(),
+                    onValueChange = { draft = draft.copy(valueSize = it.roundToInt().coerceIn(16, 96)) },
+                    valueRange = 16f..96f,
+                )
+
+                SheetTitle("ช่วงสเกล")
+                NumberField("ค่าต่ำสุด (ว่าง = Auto)", scaleMin) { scaleMin = it }
+                NumberField("ค่าสูงสุด (ว่าง = Auto)", scaleMax) { scaleMax = it }
+
+                SheetTitle("ช่วงเตือน")
+                NumberField("Warning ต่ำกว่า", warningLow) { warningLow = it }
+                NumberField("Warning สูงกว่า", warningHigh) { warningHigh = it }
+                NumberField("Critical ต่ำกว่า", criticalLow) { criticalLow = it }
+                NumberField("Critical สูงกว่า", criticalHigh) { criticalHigh = it }
+
+                OutlinedButton(onClick = onDuplicate, enabled = layout.widgets.size < 64, modifier = Modifier.fillMaxWidth()) { Text("ทำสำเนา Widget") }
+                OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) { Text("ลบ Widget") }
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("ปิด") }
             }
-            Text("ทศนิยม ${draft.decimals}")
-            Slider(
-                value = draft.decimals.toFloat(),
-                onValueChange = { draft = draft.copy(decimals = it.roundToInt().coerceIn(0, 3)) },
-                valueRange = 0f..3f,
-                steps = 2,
-            )
-            Text("ขนาดตัวเลข ${draft.valueSize}")
-            Slider(
-                value = draft.valueSize.toFloat(),
-                onValueChange = { draft = draft.copy(valueSize = it.roundToInt().coerceIn(16, 96)) },
-                valueRange = 16f..96f,
-            )
-
-            SheetTitle("ช่วงสเกล")
-            NumberField("ค่าต่ำสุด (ว่าง = Auto)", scaleMin) { scaleMin = it }
-            NumberField("ค่าสูงสุด (ว่าง = Auto)", scaleMax) { scaleMax = it }
-
-            if (draft.pid == 0x0C) {
-                SheetTitle("Shift lights · driver-defined RPM only")
-                val settings = draft.shiftLight ?: com.nowtuneup.app.domain.model.ShiftLightConfig()
-                var thresholds by remember(widget.id) { mutableStateOf(settings.thresholdsRpm.joinToString(",")) }
-                var redline by remember(widget.id) { mutableStateOf(settings.redlineRpm?.toString().orEmpty()) }
-                OutlinedTextField(value = thresholds, onValueChange = { thresholds = it }, label = { Text("Increasing RPM stages, comma separated") })
-                NumberField("Optional redline RPM", redline) { redline = it }
-                val parsed = thresholds.split(",").mapNotNull { it.trim().toDoubleOrNull() }
-                val candidate = settings.copy(enabled = true, thresholdsRpm = parsed, redlineRpm = redline.toDoubleOrNull())
-                val valid = candidate.valid() && parsed.size == thresholds.split(",").size && (redline.isBlank() || redline.toDoubleOrNull() != null)
-                OutlinedButton(enabled = valid, onClick = { draft = draft.copy(shiftLight = candidate) }) { Text("Enable configured stages") }
-                OutlinedButton(onClick = { draft = draft.copy(shiftLight = settings.copy(enabled = false)) }) { Text("Disable shift lights") }
-                Text("Brightness / intensity")
-                Slider(value = settings.intensity, onValueChange = { draft = draft.copy(shiftLight = settings.copy(intensity = it)) })
-            }
-            SheetTitle("ช่วงเตือน")
-            NumberField("Warning ต่ำกว่า", warningLow) { warningLow = it }
-            NumberField("Warning สูงกว่า", warningHigh) { warningHigh = it }
-            NumberField("Critical ต่ำกว่า", criticalLow) { criticalLow = it }
-            NumberField("Critical สูงกว่า", criticalHigh) { criticalHigh = it }
-
+            HorizontalDivider()
             Button(
-                onClick = {
-                    val min = scaleMin.toDoubleOrNull()
-                    val max = scaleMax.toDoubleOrNull()
-                    onApply(
-                        draft.copy(
-                            scaleMinimum = min,
-                            scaleMaximum = max,
-                            threshold = WarningThreshold(
-                                warningLow = warningLow.toDoubleOrNull(),
-                                warningHigh = warningHigh.toDoubleOrNull(),
-                                criticalLow = criticalLow.toDoubleOrNull(),
-                                criticalHigh = criticalHigh.toDoubleOrNull(),
-                            ),
-                        ),
-                    )
-                },
-                enabled = listOf(warningLow, warningHigh, criticalLow, criticalHigh).all { it.isBlank() || it.toDoubleOrNull()?.isFinite() == true } && draft.title.isNotBlank() && (
-                    (scaleMin.isBlank() && scaleMax.isBlank()) ||
-                        (scaleMin.toDoubleOrNull()?.isFinite() == true && scaleMax.toDoubleOrNull()?.isFinite() == true &&
-                            scaleMax.toDouble() > scaleMin.toDouble())
-                    ),
-                modifier = Modifier.fillMaxWidth(),
+                onClick = { onApply(preview) },
+                enabled = draft.title.isNotBlank() && validScale && validWarnings && (!isGauge || !shiftEnabled || validShiftLight),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             ) { Text("ใช้การตั้งค่า") }
-
-            OutlinedButton(onClick = onDuplicate, enabled = layout.widgets.size < 64, modifier = Modifier.fillMaxWidth()) { Text("ทำสำเนา Widget") }
-            OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) { Text("ลบ Widget") }
-            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("ปิด") }
         }
     }
 }
@@ -849,13 +921,14 @@ private fun SheetTitle(title: String) {
 }
 
 @Composable
-private fun NumberField(label: String, value: String, onValueChange: (String) -> Unit) {
+private fun NumberField(label: String, value: String, supportingText: String? = null, onValueChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
         onValueChange = { input ->
             if (input.isBlank() || input.matches(Regex("-?\\d*(\\.\\d*)?"))) onValueChange(input)
         },
         label = { Text(label) },
+        supportingText = if (supportingText != null) { { Text(supportingText) } } else null,
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
     )
@@ -916,7 +989,10 @@ private fun findOpenPosition(layout: DashboardLayout, width: Int, height: Int): 
     return 0 to 0
 }
 
-private fun previewReading(widget: DashboardWidgetConfig): VehicleReading? {
+private fun previewRpm(widget: DashboardWidgetConfig): Double? =
+    widget.shiftLight?.takeIf { it.enabled && it.valid() }?.thresholdsRpm?.firstOrNull()
+
+private fun previewReading(widget: DashboardWidgetConfig, sampleRpm: Double?): VehicleReading? {
     if (widget.type == DashboardWidgetType.DTC_CARD || widget.pid < 0) return null
     val minimum = widget.scaleMinimum ?: when (widget.unit) {
         DisplayUnit.RPM, DisplayUnit.KMH, DisplayUnit.MPH, DisplayUnit.PERCENT, DisplayUnit.KPA -> 0.0
@@ -946,10 +1022,34 @@ private fun previewReading(widget: DashboardWidgetConfig): VehicleReading? {
     return VehicleReading(
         pid = widget.pid,
         name = widget.title,
-        value = minimum + (maximum - minimum) * 0.58,
+        value = if (widget.pid == 0x0C && sampleRpm != null) sampleRpm else minimum + (maximum - minimum) * 0.58,
         unit = widget.unit.label(),
         minimum = minimum,
         maximum = maximum,
+    )
+}
+
+private fun DashboardWidgetConfig.changeGaugeStyle(style: GaugeStyle, original: DashboardWidgetConfig): DashboardWidgetConfig {
+    if (style == gaugeStyle) return this
+    if (style == GaugeStyle.CUSTOM) return copy(gaugeStyle = style, colors = original.colors, bezelFinish = original.bezelFinish)
+    val preset = premiumGaugePreset(style)
+    return copy(
+        gaugeStyle = style,
+        bezelFinish = preset.bezelFinish,
+        colors = ColorConfig(
+            value = preset.value,
+            label = preset.label,
+            background = preset.face,
+            border = preset.bezel,
+            warning = preset.warning,
+            critical = preset.critical,
+            face = preset.face,
+            bezel = preset.bezel,
+            tick = preset.tick,
+            needle = preset.needle,
+            needleHighlight = preset.needleHighlight,
+            glow = preset.glow,
+        ),
     )
 }
 
@@ -1001,14 +1101,24 @@ private fun EditorOrientation.label(): String = when (this) {
 }
 
 private fun DashboardWidgetType.label(): String = when (this) {
-    DashboardWidgetType.SHIFT_LIGHT -> "Shift lights (RPM)"
-    DashboardWidgetType.DIGITAL -> "DigitalGauge · ตัวเลข"
+    DashboardWidgetType.SHIFT_LIGHT -> "Shift Light"
+    DashboardWidgetType.DIGITAL -> "เกจตัวเลข"
     DashboardWidgetType.DIGITAL_RING -> "วงแหวน"
-    DashboardWidgetType.ANALOG -> "DialGauge · เข็ม"
+    DashboardWidgetType.ANALOG -> "เกจเข็ม"
     DashboardWidgetType.MINI_GAUGE -> "เกจเล็ก"
     DashboardWidgetType.PROGRESS -> "แถบค่า"
     DashboardWidgetType.LINE_CHART -> "กราฟสด"
     DashboardWidgetType.DTC_CARD -> "DTC Status"
+}
+
+private fun GaugeStyle.label(): String = when (this) {
+    GaugeStyle.CLASSIC_METAL -> "โลหะ"
+    GaugeStyle.SPORT_RED -> "สปอร์ตแดง"
+    GaugeStyle.NEO_CYAN -> "ไซแอน"
+    GaugeStyle.RACING_AMBER -> "แอมเบอร์"
+    GaugeStyle.OEM_BLUE -> "น้ำเงิน"
+    GaugeStyle.HUD_GREEN -> "เขียว HUD"
+    GaugeStyle.CUSTOM -> "สีที่บันทึกไว้"
 }
 
 private fun DisplayUnit.label(): String = when (this) {

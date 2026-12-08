@@ -11,6 +11,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -18,7 +19,9 @@ import com.nowtuneup.app.data.dashboard.DashboardDefaults
 import com.nowtuneup.app.domain.model.DashboardConfig
 import com.nowtuneup.app.domain.model.DashboardLayout
 import com.nowtuneup.app.domain.model.DashboardPreferences
+import com.nowtuneup.app.domain.model.DashboardWidgetType
 import com.nowtuneup.app.domain.model.ConnectionState
+import com.nowtuneup.app.domain.model.ShiftLightConfig
 import com.nowtuneup.app.domain.model.VehicleReading
 import com.nowtuneup.app.presentation.theme.DaylightTheme
 import com.nowtuneup.app.presentation.theme.GraphiteTheme
@@ -77,7 +80,7 @@ class DashboardUiTest {
         compose.onNodeWithText("Widget Library").assertIsDisplayed()
         compose.onNodeWithText("รอบเครื่อง").performScrollTo().performClick()
         compose.onNodeWithText("Widget Properties").assertIsDisplayed()
-        compose.onNodeWithText("ใช้การตั้งค่า").performScrollTo().performClick()
+        compose.onNodeWithText("ใช้การตั้งค่า").assertIsDisplayed().performClick()
         compose.onNodeWithText("บันทึก").performClick()
         compose.waitForIdle()
 
@@ -162,6 +165,51 @@ class DashboardUiTest {
         compose.onNodeWithText("RPM").assertIsDisplayed()
         compose.onNodeWithText("12345").assertDoesNotExist()
         compose.onNodeWithText("6789").assertDoesNotExist()
+    }
+
+    @Test fun bothGaugeStylesUseTheFreshRpmSourceForTheirIntegratedShiftLights() {
+        val settings = ShiftLightConfig(true, listOf(3_000.0, 4_000.0, 5_000.0), 6_000.0)
+        val dial = DashboardDefaults.widgetCatalog.first { it.pid == 0x0D }.copy(
+            type = DashboardWidgetType.ANALOG, decimals = 0, canvasWidth = 12, canvasHeight = 12,
+            shiftLight = settings,
+        )
+        val digital = dial.copy(id = "digital-speed", type = DashboardWidgetType.DIGITAL, canvasY = 12)
+        val layout = DashboardLayout(widgets = listOf(dial, digital))
+        val profile = DashboardDefaults.newProfile().copy(portrait = layout, landscape = layout)
+        val preferences = DashboardPreferences(delayedAfterMillis = 10_000, staleAfterMillis = 20_000)
+        val readings = mutableStateOf(listOf(
+            VehicleReading(0x0D, "Speed", 73.0, "km/h"),
+            VehicleReading(0x0C, "RPM", 4_500.0, "rpm"),
+        ))
+        compose.setContent {
+            NtuTheme(GraphiteTheme) {
+                DashboardScreen(
+                    config = profile, readings = readings.value, readingStats = emptyMap(),
+                    preferences = preferences, connectionState = ConnectionState.CONNECTED,
+                    dtcCount = null, activeAlerts = emptyList(), pageIndex = 0, pageCount = 1,
+                    controlsVisible = false, onConnectionAction = {}, onEdit = {}, onEnterFocus = {},
+                    onExitFocus = {}, onExitHud = {}, onToggleHudMirror = {}, onToggleControls = {},
+                    onToggleTouchLock = {}, onResetStats = {},
+                )
+            }
+        }
+
+        val shiftLights = hasTestTag("integrated-shift-light")
+        fun assertShiftState(expected: String) {
+            val stage = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, expected)
+            compose.onAllNodes(shiftLights and stage, useUnmergedTree = true).assertCountEquals(2)
+        }
+        assertShiftState("Shift stage 2 of 3")
+        compose.onAllNodesWithText("73", useUnmergedTree = true).assertCountEquals(2)
+
+        compose.runOnIdle {
+            readings.value = listOf(
+                VehicleReading(0x0D, "Speed", 73.0, "km/h"),
+                VehicleReading(0x0C, "RPM", 6_500.0, "rpm", updatedAt = System.currentTimeMillis() - 30_000L),
+            )
+        }
+        assertShiftState("RPM unavailable")
+        compose.onAllNodesWithText("73", useUnmergedTree = true).assertCountEquals(2)
     }
 
     @Test fun fullscreenConnectionStatusDoesNotCoverTheFirstGaugeLabel() {

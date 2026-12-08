@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nowtuneup.app.data.dashboard.DashboardRepository
 import com.nowtuneup.app.data.dashboard.DashboardStorageIssue
+import com.nowtuneup.app.data.dashboard.telemetryPids
 import com.nowtuneup.app.data.preferences.DashboardWorkspacePreferences
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
@@ -176,9 +177,7 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             combine(dashboards, dashboardPreferences) { profiles, preferences ->
                 val selected = profiles.firstOrNull { it.id == preferences.selectedDashboardId }
-                selected?.let { profile ->
-                    (profile.portrait.widgets + profile.landscape.widgets).map { it.pid }.filter { it >= 0 }.toSet()
-                }.orEmpty()
+                selected?.telemetryPids().orEmpty()
             }.collect { pids ->
                 dashboardDemandPids = pids
                 applyPollingDemand()
