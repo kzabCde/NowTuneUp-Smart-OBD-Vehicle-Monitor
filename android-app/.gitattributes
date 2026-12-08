@@ -1,0 +1,2 @@
+# Preserve the upstream license notice's line endings and whitespace.
+app/src/main/assets/licenses/DSEG-LICENSE.txt -text -whitespace

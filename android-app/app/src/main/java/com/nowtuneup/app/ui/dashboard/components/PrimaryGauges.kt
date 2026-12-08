@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,7 +49,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,7 +58,6 @@ import com.nowtuneup.app.data.obd.pid.StandardPids
 import com.nowtuneup.app.domain.model.AlertSeverity
 import com.nowtuneup.app.domain.model.DashboardWidgetConfig
 import com.nowtuneup.app.domain.model.DisplayUnit
-import com.nowtuneup.app.domain.model.GaugeNumberWeight
 import com.nowtuneup.app.domain.model.PrimaryGaugePresentation
 import com.nowtuneup.app.domain.model.ResolvedGaugeAppearance
 import com.nowtuneup.app.domain.model.TelemetryGaugeBinding
@@ -104,14 +103,13 @@ internal fun PrimaryGauge(
             else -> 9.dp
         }
         val unavailable = binding.value == null
-        val text = if (unavailable) "—" else valueText
         val digit = when (binding.severity) {
             AlertSeverity.NORMAL -> if (unavailable) style.label else style.digit
             AlertSeverity.WARNING -> readable(style.warning, style.face)
             AlertSeverity.CRITICAL -> readable(style.critical, style.face)
         }
         if (compact) {
-            CompactGauge(config, binding, text, digit, style, presentation, progress, zones, shift, Modifier.padding(padding))
+            CompactGauge(config, binding, valueText, digit, style, presentation, progress, zones, shift, Modifier.padding(padding))
         } else {
             Column(
                 Modifier.fillMaxSize().padding(padding),
@@ -124,10 +122,10 @@ internal fun PrimaryGauge(
                 }
                 when (presentation) {
                     PrimaryGaugePresentation.DIAL -> DialGaugeFace(
-                        config, binding, text, digit, style, progress, zones, shift, Modifier.weight(1f),
+                        config, binding, valueText, digit, style, progress, zones, shift, Modifier.weight(1f),
                     )
                     PrimaryGaugePresentation.DIGITAL -> DigitalGaugeFace(
-                        config, binding, text, digit, style, progress, zones, Modifier.weight(1f),
+                        config, binding, valueText, digit, style, progress, zones, Modifier.weight(1f),
                     )
                 }
             }
@@ -151,7 +149,7 @@ private fun CompactGauge(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val tall = maxHeight >= 53.dp
         val showMiniDial = presentation == PrimaryGaugePresentation.DIAL && maxWidth >= 100.dp && maxHeight >= 28.dp
-        val showUnit = config.showUnit && binding.value != null && binding.unit != DisplayUnit.NONE && maxWidth >= 65.dp
+        val showUnit = config.showUnit && binding.unit != DisplayUnit.NONE && maxWidth >= 65.dp
         val showSegments = presentation == PrimaryGaugePresentation.DIGITAL && maxHeight >= 31.dp
         Column(
             Modifier.fillMaxSize(),
@@ -175,7 +173,7 @@ private fun CompactGauge(
                     )
                 }
                 GaugeValue(
-                    text, digit, style, binding.severity, Modifier.weight(1f).fillMaxSize(),
+                    text, digit, style, config, binding, Modifier.weight(1f).fillMaxSize(),
                     preferredSize = if (tall) 32 else 22,
                     alignment = if (config.showLabel && !tall) Alignment.CenterEnd else Alignment.Center,
                 )
@@ -212,11 +210,8 @@ private fun DigitalGaugeFace(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            GaugeValue(text, digit, style, binding.severity, Modifier.fillMaxWidth().weight(1f))
-            when {
-                binding.value == null -> GaugeUnit("Unavailable", style.label)
-                config.showUnit && binding.unit != DisplayUnit.NONE -> GaugeUnit(binding.unit.label(), style.label)
-            }
+            GaugeValue(text, digit, style, config, binding, Modifier.fillMaxWidth().weight(1f))
+            GaugeStatusOrUnit(config, binding, style.label)
             TelemetryStrip(
                 style, progress, zones, config.digitalRing?.segmentCount,
                 Modifier.fillMaxWidth().height(stripHeight),
@@ -264,14 +259,11 @@ private fun DialGaugeFace(
                 ) {
                     val readoutHeight = if (diameter >= 115.dp) diameter * 0.23f else diameter * 0.29f
                     GaugeValue(
-                        text, digit, style, binding.severity,
+                        text, digit, style, config, binding,
                         Modifier.fillMaxWidth(0.63f).height(readoutHeight),
                     )
                     if (diameter >= 105.dp) {
-                        when {
-                            binding.value == null -> GaugeUnit("Unavailable", style.label)
-                            config.showUnit && binding.unit != DisplayUnit.NONE -> GaugeUnit(binding.unit.label(), style.label)
-                        }
+                        GaugeStatusOrUnit(config, binding, style.label)
                     }
                 }
             }
@@ -293,29 +285,38 @@ private fun GaugeUnit(unit: String, color: Color) {
 }
 
 @Composable
+private fun GaugeStatusOrUnit(config: DashboardWidgetConfig, binding: TelemetryGaugeBinding, color: Color) {
+    val label = when {
+        binding.value == null -> "Unavailable"
+        config.showUnit && binding.unit != DisplayUnit.NONE -> binding.unit.label()
+        else -> ""
+    }
+    GaugeUnit(label, color)
+}
+
+@Composable
 private fun GaugeValue(
     text: String,
     color: Color,
     style: GaugeAppearance,
-    severity: AlertSeverity,
+    config: DashboardWidgetConfig,
+    binding: TelemetryGaugeBinding,
     modifier: Modifier,
     preferredSize: Int = 48,
     alignment: Alignment = Alignment.Center,
 ) {
     BoxWithConstraints(modifier, contentAlignment = alignment) {
-        val markerSize = if (severity == AlertSeverity.NORMAL) 0.dp
-        else minOf(16.dp, maxHeight * 0.55f, maxWidth * 0.24f)
+        val threshold = config.threshold
+        val canAlert = threshold.warningLow != null || threshold.warningHigh != null ||
+            threshold.criticalLow != null || threshold.criticalHigh != null
+        val markerSize = if (canAlert) minOf(16.dp, maxHeight * 0.55f, maxWidth * 0.24f) else 0.dp
         val markerSpacing = minOf(3.dp, markerSize * 0.24f)
-        val textWidth = maxWidth - markerSize - markerSpacing
-        val fontScale = LocalDensity.current.fontScale
-        val size = minOf(
-            preferredSize * style.numberScale,
-            maxHeight.value * 0.81f / fontScale,
-            textWidth.value / (text.length.coerceAtLeast(1) * 0.65f) / fontScale,
-        ).coerceAtLeast(7f)
+        val widthPx = with(LocalDensity.current) { constraints.maxWidth - markerSize.roundToPx() - markerSpacing.roundToPx() }
+        val heightPx = constraints.maxHeight
+        val exceedsRange = binding.value?.let { it < binding.minimum || it > binding.maximum } == true
         Row(horizontalArrangement = Arrangement.spacedBy(markerSpacing), verticalAlignment = Alignment.CenterVertically) {
-            if (severity != AlertSeverity.NORMAL) {
-                val warning = severity == AlertSeverity.WARNING
+            if (binding.severity != AlertSeverity.NORMAL) {
+                val warning = binding.severity == AlertSeverity.WARNING
                 Icon(
                     imageVector = if (warning) Icons.Filled.Warning else Icons.Filled.Error,
                     contentDescription = null, // The gauge description already announces the severity.
@@ -323,11 +324,21 @@ private fun GaugeValue(
                         .testTag(if (warning) "gauge-warning-indicator" else "gauge-critical-indicator"),
                     tint = color,
                 )
+            } else if (canAlert) {
+                Spacer(Modifier.size(markerSize))
             }
-            Text(
-                text, color = color, fontSize = size.sp, lineHeight = size.sp,
-                fontWeight = style.numberWeight, fontFamily = FontFamily.Monospace,
-                maxLines = 1, overflow = TextOverflow.Clip,
+            GaugeNumberReadout(
+                text = text,
+                color = color,
+                font = style.numberFont,
+                weight = style.numberWeight,
+                preferredSizeSp = preferredSize * style.numberScale,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                minimum = binding.minimum,
+                maximum = binding.maximum,
+                decimals = config.decimals,
+                outOfRange = exceedsRange,
             )
         }
     }
@@ -542,12 +553,9 @@ private class GaugeAppearance(appearance: ResolvedGaugeAppearance) {
     val needle = Color(colors.needle)
     val needleHighlight = lerp(needle, label, 0.45f)
     val glow = needle.copy(alpha = 0.32f)
+    val numberFont = appearance.numberFont
     val numberScale = appearance.numberScalePercent / 100f
-    val numberWeight = when (appearance.numberWeight) {
-        GaugeNumberWeight.REGULAR -> FontWeight.Normal
-        GaugeNumberWeight.MEDIUM -> FontWeight.Medium
-        GaugeNumberWeight.BOLD -> FontWeight.Bold
-    }
+    val numberWeight = appearance.numberWeight
 
     fun segmentColors(zoneColor: Color?): SegmentColors = when (zoneColor) {
         critical -> criticalSegments

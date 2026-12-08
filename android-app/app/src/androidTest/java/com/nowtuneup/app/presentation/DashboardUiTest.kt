@@ -3,6 +3,7 @@ package com.nowtuneup.app.presentation
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -10,15 +11,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
@@ -34,6 +38,7 @@ import com.nowtuneup.app.domain.model.DataFreshness
 import com.nowtuneup.app.domain.model.DigitalRingConfig
 import com.nowtuneup.app.domain.model.GaugeAppearanceConfig
 import com.nowtuneup.app.domain.model.GaugeAppearanceResolver
+import com.nowtuneup.app.domain.model.GaugeNumberFont
 import com.nowtuneup.app.domain.model.GaugeNumberWeight
 import com.nowtuneup.app.domain.model.GaugePalette
 import com.nowtuneup.app.domain.model.GaugeStyle
@@ -52,6 +57,7 @@ import com.nowtuneup.app.ui.dashboard.components.DrivingDashboardWidget
 import com.nowtuneup.app.ui.dashboard.editor.DashboardEditor
 import com.nowtuneup.app.ui.dashboard.DashboardScreen
 import androidx.compose.material3.Text
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
@@ -336,6 +342,124 @@ class DashboardUiTest {
         compose.onAllNodesWithContentDescription(", critical", substring = true, useUnmergedTree = true).assertCountEquals(2)
     }
 
+    @Test fun gaugeNumbersKeepTheirSizeAndPrecisionAcrossLiveReadings() {
+        val speed = DashboardDefaults.widgetCatalog.first { it.pid == 0x0D }.copy(
+            title = "Speed",
+            scaleMinimum = -100.0,
+            scaleMaximum = 9_999.99,
+            threshold = WarningThreshold(warningHigh = 100.0, criticalHigh = 1_000.0),
+        )
+        val value = mutableStateOf<Double?>(0.0)
+        val decimals = mutableIntStateOf(0)
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true, gaugeAppearance = GaugeAppearanceConfig(numberScalePercent = 140)) {
+                Column {
+                    for ((width, height) in listOf(96.dp to 68.dp, 138.dp to 116.dp, 166.dp to 182.dp)) {
+                        Row(Modifier.width(width * 2)) {
+                            for (type in listOf(DashboardWidgetType.ANALOG, DashboardWidgetType.DIGITAL)) {
+                                Box(Modifier.weight(1f).height(height)) {
+                                    DrivingDashboardWidget(
+                                        config = speed.copy(type = type, decimals = decimals.intValue),
+                                        reading = VehicleReading(0x0D, "Speed", value.value, "km/h"),
+                                        stats = null, freshness = DataFreshness.LIVE, reduceMotion = true,
+                                        dtcCount = null, showPeakHold = false, showMinMax = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val readouts = compose.onAllNodesWithTag("gauge-number", useUnmergedTree = true)
+        fun assertReading(precision: Int, reading: Double?) = List(6) { index ->
+            val expected = reading?.let { String.format(Locale.getDefault(), "%.${precision}f", it) } ?: "—"
+            val layout = readouts[index].textLayout()
+            assertEquals(expected, layout.layoutInput.text.text)
+            assertEquals(1, layout.lineCount)
+            assertFalse("Gauge $index clips $expected", layout.hasVisualOverflow)
+            layout.layoutInput.style.fontSize
+        }
+
+        fun assertStableSizes(precision: Int, readings: List<Double?>) {
+            compose.runOnIdle {
+                decimals.intValue = precision
+                value.value = readings.first()
+            }
+            val baseline = assertReading(precision, readings.first())
+            for (sample in readings.drop(1)) {
+                compose.runOnIdle { value.value = sample }
+                assertEquals("Size changed for $sample", baseline, assertReading(precision, sample))
+            }
+        }
+
+        readouts.assertCountEquals(6)
+        assertStableSizes(0, listOf(0.0, 9.0, 88.0, 128.0, 999.0, 1_250.0, 8_500.0))
+        assertStableSizes(2, listOf(12.50, -12.50, 100.00, 9_999.99, null))
+        compose.runOnIdle { value.value = 123_456.78 }
+        assertReading(2, 123_456.78)
+    }
+
+    @Test fun globalNumberSettingsChangeBothReadoutsAndKeepGaugeBounds() {
+        val speed = DashboardDefaults.widgetCatalog.first { it.pid == 0x0D }.copy(
+            title = "Speed", decimals = 0, scaleMinimum = 0.0, scaleMaximum = 200.0, valueSize = 16,
+        )
+        val types = listOf(DashboardWidgetType.ANALOG, DashboardWidgetType.DIGITAL)
+        val appearance = mutableStateOf(GaugeAppearanceConfig(numberScalePercent = 80))
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true, gaugeAppearance = appearance.value) {
+                Column(Modifier.width(280.dp)) {
+                    for (type in types) {
+                        Box(Modifier.height(200.dp).testTag("typography-${type.name}")) {
+                            DrivingDashboardWidget(
+                                config = speed.copy(type = type), reading = VehicleReading(0x0D, "Speed", 73.0, "km/h"),
+                                stats = null, freshness = DataFreshness.LIVE, reduceMotion = true,
+                                dtcCount = null, showPeakHold = false, showMinMax = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val panels = types.map { compose.onNodeWithTag("typography-${it.name}", useUnmergedTree = true) }
+        fun styles(family: FontFamily, weight: FontWeight) = types.map { type ->
+            val panel = hasAnyAncestor(hasTestTag("typography-${type.name}"))
+            val readout = compose.onNode(hasTestTag("gauge-number") and panel, useUnmergedTree = true)
+            val layout = readout.textLayout()
+            assertEquals(String.format(Locale.getDefault(), "%.0f", 73.0), layout.layoutInput.text.text)
+            assertFalse(layout.hasVisualOverflow)
+            val numericBounds = readout.fetchSemanticsNode().boundsInRoot
+            for (label in listOf(speed.title, "km/h")) {
+                val labelBounds = compose.onNode(hasText(label) and panel, useUnmergedTree = true)
+                    .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertFalse("The $type number overlaps $label", numericBounds.overlaps(labelBounds))
+            }
+            layout.layoutInput.style.also {
+                assertEquals(family, it.fontFamily)
+                assertEquals(weight, it.fontWeight)
+            }
+        }
+
+        val bounds = panels.map { it.fetchSemanticsNode().boundsInRoot }
+        val titles = compose.onAllNodesWithText("Speed", useUnmergedTree = true).assertCountEquals(2)
+        fun titleSizes() = List(2) { titles[it].textLayout().layoutInput.style.fontSize }
+        val labelSizes = titleSizes()
+        styles(FontFamily.Monospace, FontWeight.Bold)
+        compose.runOnIdle {
+            appearance.value = appearance.value.copy(numberFont = GaugeNumberFont.CLASSIC, numberWeight = GaugeNumberWeight.REGULAR)
+        }
+        val compact = styles(FontFamily.Serif, FontWeight.Normal)
+        compose.runOnIdle { appearance.value = appearance.value.copy(numberScalePercent = 140) }
+        val enlarged = styles(FontFamily.Serif, FontWeight.Normal)
+
+        assertTrue(enlarged[0].fontSize.value >= compact[0].fontSize.value)
+        assertTrue(enlarged[1].fontSize.value > compact[1].fontSize.value)
+        assertEquals(labelSizes, titleSizes())
+        assertEquals(bounds, panels.map { it.fetchSemanticsNode().boundsInRoot })
+    }
+
     @Test fun bothGaugeStylesUseTheFreshRpmSourceForTheirIntegratedShiftLights() {
         val settings = ShiftLightConfig(true, listOf(3_000.0, 4_000.0, 5_000.0), 6_000.0)
         val dial = DashboardDefaults.widgetCatalog.first { it.pid == 0x0D }.copy(
@@ -425,11 +549,14 @@ class DashboardUiTest {
         assertEquals(1, clicks)
     }
 
-    private fun SemanticsNodeInteraction.assertTextColor(expected: Color) {
+    private fun SemanticsNodeInteraction.textLayout(): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
         assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action ->
-            val layouts = mutableListOf<TextLayoutResult>()
             assertTrue(action(layouts))
-            assertEquals(expected, layouts.single().layoutInput.style.color)
         }
+        return layouts.single()
     }
+
+    private fun SemanticsNodeInteraction.assertTextColor(expected: Color) =
+        assertEquals(expected, textLayout().layoutInput.style.color)
 }
