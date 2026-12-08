@@ -1,0 +1,156 @@
+package com.nowtuneup.app.data.preferences
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.google.gson.JsonParser
+import com.nowtuneup.app.domain.model.DashboardPreferences
+import com.nowtuneup.app.domain.model.GaugeAppearanceConfig
+import com.nowtuneup.app.domain.model.GaugeColorScheme
+import com.nowtuneup.app.domain.model.GaugeNumberFont
+import com.nowtuneup.app.domain.model.GaugeNumberWeight
+import com.nowtuneup.app.domain.model.GaugePalette
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class DashboardAppearancePersistenceTest {
+    @get:Rule val directory = TemporaryFolder()
+
+    @Test
+    fun appearanceAndSiblingPreferencesSurviveReopeningDataStore() = runTest {
+        val file = File(directory.root, "ntu_settings.preferences_pb")
+        val key = stringPreferencesKey("dashboard_preferences")
+        val appearance = GaugeAppearanceConfig(
+            numberFont = GaugeNumberFont.MOTORSPORT,
+            numberScalePercent = 130,
+            numberWeight = GaugeNumberWeight.REGULAR,
+        )
+        suspend fun <T> useStore(action: suspend (DataStore<Preferences>) -> T): T {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.IO + job)
+            return try {
+                action(PreferenceDataStoreFactory.create(scope = scope) { file })
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
+
+        useStore { store ->
+            store.edit { it[key] = """{"hudBrightnessPercent":65}""" }
+            store.edit { values ->
+                values[key] = updateDashboardPreferencesJson(values[key]) { it.copy(gaugeAppearance = appearance) }
+            }
+        }
+        val reopened = useStore { store -> decodeDashboardPreferences(store.data.first()[key]) }
+
+        assertEquals(appearance, reopened.gaugeAppearance)
+        assertEquals(65, reopened.hudBrightnessPercent)
+    }
+
+    @Test
+    fun legacyPreferencesUseDefaultAppearanceAndRemainIdempotent() {
+        val legacy = """{"selectedDashboardId":"night","hudBrightnessPercent":65,"autoReconnect":false}"""
+        val migrated = decodeDashboardPreferences(legacy)
+        assertEquals(GaugeAppearanceConfig(), migrated.gaugeAppearance)
+        assertEquals("night", migrated.selectedDashboardId)
+        assertEquals(65, migrated.hudBrightnessPercent)
+        assertEquals(false, migrated.autoReconnect)
+        assertTrue(migrated.keepScreenOn)
+
+        val serialized = encodeDashboardPreferences(migrated)
+        assertEquals(migrated, decodeDashboardPreferences(serialized))
+        assertEquals(serialized, encodeDashboardPreferences(decodeDashboardPreferences(serialized)))
+    }
+
+    @Test
+    fun appearanceRoundTripsThroughTheSameUpdateAsDataStore() {
+        val before = DashboardPreferences(selectedDashboardId = "custom-dash", touchLock = true)
+        val appearance = GaugeAppearanceConfig(
+            palette = GaugePalette.CUSTOM,
+            customColors = GaugeColorScheme(
+                accent = 0xFF37D67A,
+                numericValue = 0xFFF0F3FF,
+                needle = 0xFF00C8FF,
+                activeSegment = 0xFF37D67A,
+                inactiveSegment = 0xFF242830,
+                scale = 0xFF91A2BC,
+                label = 0xFFAFBCCF,
+                background = 0xFF151922,
+                bezel = 0xFF343B47,
+                warning = 0xFFFFB300,
+                critical = 0xFFFF5252,
+            ),
+            numberFont = GaugeNumberFont.CLASSIC,
+            numberScalePercent = 125,
+            numberWeight = GaugeNumberWeight.MEDIUM,
+        )
+        val updated = updateDashboardPreferencesJson(encodeDashboardPreferences(before)) {
+            it.copy(gaugeAppearance = appearance)
+        }
+
+        assertEquals(before.copy(gaugeAppearance = appearance), decodeDashboardPreferences(updated))
+        val updatedSibling = updateDashboardPreferencesJson(updated) { it.copy(hudMirror = false) }
+        assertEquals(appearance, decodeDashboardPreferences(updatedSibling).gaugeAppearance)
+    }
+
+    @Test
+    fun malformedAppearanceDoesNotResetSiblingPreferences() {
+        for (appearanceJson in listOf("null", "false", "[]", "\"invalid\"")) {
+            val json = """{"muteAlerts":true,"selectedDashboardId":"night","gaugeAppearance":$appearanceJson}"""
+            val settings = decodeDashboardPreferences(json)
+            assertEquals(GaugeAppearanceConfig(), settings.gaugeAppearance)
+            assertEquals("night", settings.selectedDashboardId)
+            assertTrue(settings.muteAlerts)
+        }
+    }
+
+    @Test
+    fun invalidFieldsRecoverIndependently() {
+        val json = """
+            {
+                "gaugeAppearance": {
+                    "schemaVersion": 1,
+                    "palette": "CUSTOM",
+                    "customColors": {"accent": 4283408130},
+                    "numberFont": "UNKNOWN",
+                    "numberScalePercent": 117,
+                    "numberWeight": "REGULAR"
+                }
+            }
+        """.trimIndent()
+        assertEquals(
+            GaugeAppearanceConfig(numberScalePercent = 115, numberWeight = GaugeNumberWeight.REGULAR),
+            decodeDashboardPreferences(json).gaugeAppearance,
+        )
+
+        val invalidSize = """{"gaugeAppearance":{"numberScalePercent":80.5,"numberFont":"MODERN","numberWeight":null}}"""
+        assertEquals(
+            GaugeAppearanceConfig(numberFont = GaugeNumberFont.MODERN),
+            decodeDashboardPreferences(invalidSize).gaugeAppearance,
+        )
+    }
+
+    @Test
+    fun futureAppearanceIsPreservedDuringAnUnrelatedTransaction() {
+        val json = """{"hudMode":true,"gaugeAppearance":{"schemaVersion":42,"palette":"FUTURE","extra":{"seed":10}}}"""
+        assertEquals(GaugeAppearanceConfig(), decodeDashboardPreferences(json).gaugeAppearance)
+        val updated = updateDashboardPreferencesJson(json) { it.copy(hudBrightnessPercent = 80) }
+        fun appearanceIn(value: String) = JsonParser.parseString(value).asJsonObject.get("gaugeAppearance")
+
+        assertEquals(appearanceIn(json), appearanceIn(updated))
+        assertEquals(80, decodeDashboardPreferences(updated).hudBrightnessPercent)
+        assertTrue(decodeDashboardPreferences(updated).hudMode)
+    }
+}

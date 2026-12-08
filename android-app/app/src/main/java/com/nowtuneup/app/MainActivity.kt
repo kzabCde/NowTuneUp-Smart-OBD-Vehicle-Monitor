@@ -262,7 +262,7 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
         }
     }
 
-    NtuTheme(preferences.theme, reduceMotion = preferences.reduceMotion) {
+    NtuTheme(preferences.theme, reduceMotion = preferences.reduceMotion, gaugeAppearance = preferences.gaugeAppearance) {
         val lightBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
         val legacyNavigationColor = MaterialTheme.colorScheme.surface.toArgb()
         DisposableEffect(lightBars, legacyNavigationColor) {

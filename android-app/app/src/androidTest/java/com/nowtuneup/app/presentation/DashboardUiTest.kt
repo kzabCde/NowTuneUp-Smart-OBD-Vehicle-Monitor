@@ -11,16 +11,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.nowtuneup.app.data.dashboard.DashboardDefaults
+import com.nowtuneup.app.domain.model.ColorConfig
 import com.nowtuneup.app.domain.model.DashboardConfig
 import com.nowtuneup.app.domain.model.DashboardLayout
 import com.nowtuneup.app.domain.model.DashboardPreferences
 import com.nowtuneup.app.domain.model.DashboardWidgetType
 import com.nowtuneup.app.domain.model.ConnectionState
+import com.nowtuneup.app.domain.model.DataFreshness
+import com.nowtuneup.app.domain.model.DigitalRingConfig
+import com.nowtuneup.app.domain.model.GaugeAppearanceConfig
+import com.nowtuneup.app.domain.model.GaugeAppearanceResolver
+import com.nowtuneup.app.domain.model.GaugeNumberWeight
+import com.nowtuneup.app.domain.model.GaugePalette
+import com.nowtuneup.app.domain.model.GaugeStyle
 import com.nowtuneup.app.domain.model.ShiftLightConfig
 import com.nowtuneup.app.domain.model.VehicleReading
 import com.nowtuneup.app.presentation.theme.DaylightTheme
@@ -29,6 +41,7 @@ import com.nowtuneup.app.presentation.theme.NtuTheme
 import com.nowtuneup.app.ui.components.NtuEmptyState
 import com.nowtuneup.app.ui.components.NtuPanel
 import com.nowtuneup.app.ui.components.NtuScreenHeader
+import com.nowtuneup.app.ui.dashboard.components.DrivingDashboardWidget
 import com.nowtuneup.app.ui.dashboard.editor.DashboardEditor
 import com.nowtuneup.app.ui.dashboard.DashboardScreen
 import androidx.compose.material3.Text
@@ -165,6 +178,48 @@ class DashboardUiTest {
         compose.onNodeWithText("RPM").assertIsDisplayed()
         compose.onNodeWithText("12345").assertDoesNotExist()
         compose.onNodeWithText("6789").assertDoesNotExist()
+    }
+
+    @Test fun bothGaugeStylesUseGlobalAppearanceWithLegacyAppearanceInTheLayout() {
+        val defaults = GaugeAppearanceResolver.resolve(GaugeAppearanceConfig(), GraphiteTheme).colors
+        val colors = defaults.copy(numericValue = 0xFFF0FAFF, background = 0xFF0A1018)
+        val appearance = GaugeAppearanceConfig(
+            palette = GaugePalette.CUSTOM, customColors = colors, numberWeight = GaugeNumberWeight.MEDIUM,
+        )
+        val speed = DashboardDefaults.widgetCatalog.first { it.pid == 0x0D }.copy(
+            decimals = 0,
+            gaugeStyle = GaugeStyle.CUSTOM,
+            colors = ColorConfig(value = 0xFFFF6680),
+            digitalRing = DigitalRingConfig(digitColor = 0xFF80FF70),
+            valueSize = 16,
+        )
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true, gaugeAppearance = appearance) {
+                Column(Modifier.width(180.dp)) {
+                    listOf(DashboardWidgetType.ANALOG, DashboardWidgetType.DIGITAL).forEach { type ->
+                        Box(Modifier.height(168.dp)) {
+                            DrivingDashboardWidget(
+                                config = speed.copy(type = type), reading = VehicleReading(0x0D, "Speed", 73.0, "km/h"),
+                                stats = null, freshness = DataFreshness.LIVE, reduceMotion = true,
+                                dtcCount = null, showPeakHold = false, showMinMax = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val readouts = compose.onAllNodesWithText("73", useUnmergedTree = true).assertCountEquals(2)
+        repeat(2) { index ->
+            readouts[index].assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action ->
+                val layouts = mutableListOf<TextLayoutResult>()
+                assertTrue(action(layouts))
+                val style = layouts.single().layoutInput.style
+                assertEquals(Color(colors.numericValue), style.color)
+                assertEquals(FontWeight.Medium, style.fontWeight)
+                assertTrue(style.fontSize.value > speed.valueSize)
+            }
+        }
     }
 
     @Test fun bothGaugeStylesUseTheFreshRpmSourceForTheirIntegratedShiftLights() {

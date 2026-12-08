@@ -52,12 +52,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nowtuneup.app.data.obd.pid.StandardPids
 import com.nowtuneup.app.domain.model.AlertSeverity
-import com.nowtuneup.app.domain.model.BezelFinish
 import com.nowtuneup.app.domain.model.DashboardWidgetConfig
 import com.nowtuneup.app.domain.model.DisplayUnit
+import com.nowtuneup.app.domain.model.GaugeNumberWeight
 import com.nowtuneup.app.domain.model.PrimaryGaugePresentation
+import com.nowtuneup.app.domain.model.ResolvedGaugeAppearance
 import com.nowtuneup.app.domain.model.TelemetryGaugeBinding
-import com.nowtuneup.app.domain.model.resolvedGaugePreset
+import com.nowtuneup.app.presentation.theme.LocalGaugeAppearance
 import com.nowtuneup.app.util.Contrast
 import java.text.NumberFormat
 import java.util.Locale
@@ -76,7 +77,8 @@ internal fun PrimaryGauge(
     valueText: String,
     modifier: Modifier,
 ) {
-    val style = remember(config, presentation) { GaugeAppearance(config, presentation) }
+    val appearance = LocalGaugeAppearance.current
+    val style = remember(appearance) { GaugeAppearance(appearance) }
     val zones = remember(config, binding.minimum, binding.maximum, style) { gaugeZones(config, binding, style) }
     val measuredProgress = binding.value?.let { binding.fraction(it) }
     val progress = if (measuredProgress != null && presentation == PrimaryGaugePresentation.DIAL && !snapNeedle) {
@@ -88,7 +90,7 @@ internal fun PrimaryGauge(
     BoxWithConstraints(
         modifier.clip(shape)
             .background(Brush.verticalGradient(listOf(style.faceHighlight, style.face, style.faceEdge)))
-            .border(1.dp, style.bevel, shape),
+            .border(1.dp, style.bezel, shape),
     ) {
         val compact = maxWidth < 108.dp || maxHeight < 98.dp ||
             presentation == PrimaryGaugePresentation.DIAL && maxHeight < 112.dp
@@ -169,7 +171,7 @@ private fun CompactGauge(
                     )
                 }
                 GaugeValue(
-                    text, digit, config.valueSize.coerceAtMost(if (tall) 32 else 22), Modifier.weight(1f).fillMaxSize(),
+                    text, digit, style, Modifier.weight(1f).fillMaxSize(), preferredSize = if (tall) 32 else 22,
                     alignment = if (config.showLabel && !tall) Alignment.CenterEnd else Alignment.Center,
                 )
                 if (showUnit) {
@@ -177,7 +179,10 @@ private fun CompactGauge(
                 }
             }
             if (showSegments) {
-                TelemetryStrip(style, progress, zones, Modifier.fillMaxWidth().height(4.dp))
+                TelemetryStrip(
+                    style, progress, zones, config.digitalRing?.segmentCount,
+                    Modifier.fillMaxWidth().height(4.dp),
+                )
             }
         }
     }
@@ -202,16 +207,19 @@ private fun DigitalGaugeFace(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            GaugeValue(text, digit, config.valueSize, Modifier.fillMaxWidth().weight(1f))
+            GaugeValue(text, digit, style, Modifier.fillMaxWidth().weight(1f))
             when {
                 binding.value == null -> GaugeUnit("Unavailable", style.label)
                 config.showUnit && binding.unit != DisplayUnit.NONE -> GaugeUnit(binding.unit.label(), style.label)
             }
-            TelemetryStrip(style, progress, zones, Modifier.fillMaxWidth().height(stripHeight))
+            TelemetryStrip(
+                style, progress, zones, config.digitalRing?.segmentCount,
+                Modifier.fillMaxWidth().height(stripHeight),
+            )
             if (showScale) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    GaugeUnit(scaleText(binding.minimum, binding.unit), style.label)
-                    GaugeUnit(scaleText(binding.maximum, binding.unit), style.label)
+                    GaugeUnit(scaleText(binding.minimum, binding.unit), style.tick)
+                    GaugeUnit(scaleText(binding.maximum, binding.unit), style.tick)
                 }
             }
         }
@@ -250,7 +258,7 @@ private fun DialGaugeFace(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     val readoutHeight = if (diameter >= 115.dp) diameter * 0.23f else diameter * 0.29f
-                    GaugeValue(text, digit, config.valueSize, Modifier.fillMaxWidth(0.63f).height(readoutHeight))
+                    GaugeValue(text, digit, style, Modifier.fillMaxWidth(0.63f).height(readoutHeight))
                     if (diameter >= 105.dp) {
                         when {
                             binding.value == null -> GaugeUnit("Unavailable", style.label)
@@ -280,20 +288,21 @@ private fun GaugeUnit(unit: String, color: Color) {
 private fun GaugeValue(
     text: String,
     color: Color,
-    preferredSize: Int,
+    style: GaugeAppearance,
     modifier: Modifier,
+    preferredSize: Int = 48,
     alignment: Alignment = Alignment.Center,
 ) {
     BoxWithConstraints(modifier, contentAlignment = alignment) {
         val fontScale = LocalDensity.current.fontScale
         val size = minOf(
-            preferredSize.toFloat(),
+            preferredSize * style.numberScale,
             maxHeight.value * 0.81f / fontScale,
             maxWidth.value / (text.length.coerceAtLeast(1) * 0.65f) / fontScale,
         ).coerceAtLeast(7f)
         Text(
             text, color = color, fontSize = size.sp, lineHeight = size.sp,
-            fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+            fontWeight = style.numberWeight, fontFamily = FontFamily.Monospace,
             maxLines = 1, overflow = TextOverflow.Clip,
         )
     }
@@ -324,7 +333,7 @@ private fun DialFace(
         if (radius <= 0f) return@Canvas
         val hub = center
         val metal = Brush.linearGradient(
-            listOf(style.bevel, style.faceEdge, style.bevel),
+            listOf(style.bezel, style.faceEdge, style.bezel),
             start = hub - Offset(radius, radius),
             end = hub + Offset(radius, radius),
         )
@@ -341,7 +350,7 @@ private fun DialFace(
         val trackStart = hub - Offset(trackRadius, trackRadius)
         val trackSize = Size(trackRadius * 2f, trackRadius * 2f)
         val trackStroke = Stroke(radius * 0.085f)
-        drawArc(style.track, DIAL_START, DIAL_SWEEP, false, trackStart, trackSize, style = trackStroke)
+        drawArc(style.bezel, DIAL_START, DIAL_SWEEP, false, trackStart, trackSize, style = trackStroke)
         zones.forEach { zone ->
             drawArc(zone.color.copy(alpha = 0.47f), DIAL_START + DIAL_SWEEP * zone.start,
                 DIAL_SWEEP * (zone.end - zone.start), false, trackStart, trackSize, style = trackStroke)
@@ -353,7 +362,7 @@ private fun DialFace(
 
         val stepCount = if (numbered) MAJOR_DIVISIONS * 4 else MAJOR_DIVISIONS
         val majorInterval = stepCount / MAJOR_DIVISIONS
-        paint.color = style.label.toArgb()
+        paint.color = style.tick.toArgb()
         paint.textSize = minOf(12.sp.toPx(), radius * 0.23f)
         for (index in 0..stepCount) {
             val fraction = index.toFloat() / stepCount
@@ -384,7 +393,7 @@ private fun DialFace(
             drawLine(style.glow, hub, tip, radius * 0.09f)
             drawPath(needle, style.needle)
             drawLine(style.needleHighlight, hub, tip, radius * 0.012f)
-            drawCircle(style.bevel, radius * 0.09f, hub)
+            drawCircle(style.bezel, radius * 0.09f, hub)
             drawCircle(style.needleHighlight, radius * 0.05f, hub)
         }
     }
@@ -395,11 +404,12 @@ private fun TelemetryStrip(
     style: GaugeAppearance,
     progress: Float?,
     zones: List<GaugeZone>,
+    configuredSegmentCount: Int?,
     modifier: Modifier,
 ) {
     Canvas(modifier) {
         val maxSegments = (size.width / 4.dp.toPx()).roundToInt().coerceAtLeast(3)
-        val segmentCount = (style.segments ?: (size.width / 8.dp.toPx()).roundToInt().coerceIn(6, 32))
+        val segmentCount = (configuredSegmentCount ?: (size.width / 8.dp.toPx()).roundToInt().coerceIn(6, 32))
             .coerceIn(3, maxSegments)
         val step = size.width / segmentCount
         val segmentWidth = step * 0.85f
@@ -407,8 +417,8 @@ private fun TelemetryStrip(
         repeat(segmentCount) { index ->
             val center = (index + 0.5f) / segmentCount
             val zone = zones.lastOrNull { center >= it.start && center <= it.end }
-            val color = zone?.color ?: style.accent
-            val dim = zone?.let { lerp(style.track, it.color, 0.32f) } ?: style.track
+            val color = zone?.color ?: style.activeSegment
+            val dim = zone?.let { lerp(style.inactiveSegment, it.color, 0.32f) } ?: style.inactiveSegment
             val left = Offset(index * step, 0f)
             drawRoundRect(dim, left, Size(segmentWidth, size.height), corner)
             val fill = ((progress ?: 0f) * segmentCount - index).coerceIn(0f, 1f)
@@ -434,7 +444,7 @@ private fun ShiftLightStrip(shift: ShiftIndicator, style: GaugeAppearance, modif
         val height = size.height * 0.82f
         val corner = CornerRadius(minOf(width, height) * 0.25f)
         val on = if (shift.redline) style.critical else style.warning
-        val off = lerp(style.track, style.label, 0.12f)
+        val off = lerp(style.bezel, style.label, 0.12f)
         val lampStyle = if (shift.stage == null) Stroke(height * 0.18f) else Fill
         repeat(shift.count) { index ->
             val active = index < (shift.stage ?: 0)
@@ -477,28 +487,29 @@ private fun gaugeZones(config: DashboardWidgetConfig, binding: TelemetryGaugeBin
     }
 }
 
-private class GaugeAppearance(config: DashboardWidgetConfig, presentation: PrimaryGaugePresentation) {
-    private val preset = config.resolvedGaugePreset()
-    private val ring = config.digitalRing.takeIf { presentation == PrimaryGaugePresentation.DIGITAL }
-    val face = Color(preset.face)
+private class GaugeAppearance(appearance: ResolvedGaugeAppearance) {
+    private val colors = appearance.colors
+    val face = Color(colors.background)
+    val tick = readable(Color(colors.scale), face)
     val faceEdge = lerp(face, Color.Black, 0.19f)
-    val faceHighlight = lerp(face, Color(preset.tick), 0.07f)
-    val bevel = lerp(Color(ring?.bezelColor ?: preset.bezel), Color(preset.tick), when (preset.bezelFinish) {
-        BezelFinish.BRUSHED_STEEL -> 0.36f
-        BezelFinish.BLACK_CHROME -> 0.12f
-        BezelFinish.TITANIUM_DARK -> 0.25f
-    })
-    val tick = Color(preset.tick)
-    val label = readable(Color(ring?.titleColor ?: preset.label), face)
-    val digit = readable(Color(ring?.digitColor ?: preset.value), face)
-    val accent = Color(ring?.activeSegmentColor ?: preset.tick)
-    val track = Color(ring?.inactiveSegmentColor ?: preset.bezel)
-    val warning = Color(preset.warning)
-    val critical = Color(preset.critical)
-    val needle = Color(preset.needle)
-    val needleHighlight = Color(preset.needleHighlight)
-    val glow = Color(preset.glow)
-    val segments = ring?.segmentCount
+    val faceHighlight = lerp(face, tick, 0.07f)
+    val bezel = Color(colors.bezel)
+    val label = readable(Color(colors.label), face)
+    val digit = readable(Color(colors.numericValue), face)
+    val accent = Color(colors.accent)
+    val activeSegment = Color(colors.activeSegment)
+    val inactiveSegment = Color(colors.inactiveSegment)
+    val warning = Color(colors.warning)
+    val critical = Color(colors.critical)
+    val needle = Color(colors.needle)
+    val needleHighlight = lerp(needle, label, 0.45f)
+    val glow = needle.copy(alpha = 0.32f)
+    val numberScale = appearance.numberScalePercent / 100f
+    val numberWeight = when (appearance.numberWeight) {
+        GaugeNumberWeight.REGULAR -> FontWeight.Normal
+        GaugeNumberWeight.MEDIUM -> FontWeight.Medium
+        GaugeNumberWeight.BOLD -> FontWeight.Bold
+    }
 }
 
 private fun readable(preferred: Color, face: Color): Color = Color(

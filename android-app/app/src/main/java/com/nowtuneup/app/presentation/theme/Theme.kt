@@ -8,6 +8,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -15,6 +17,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nowtuneup.app.domain.model.GaugeAppearanceConfig
+import com.nowtuneup.app.domain.model.GaugeAppearanceResolver
 import com.nowtuneup.app.domain.model.ThemeConfig
 import com.nowtuneup.app.ui.motion.LocalNtuReduceMotion
 
@@ -30,6 +34,9 @@ val DaylightTheme = ThemeConfig(
     text = 0xFF17202D, gaugeNeedle = 0xFF245FBA, gaugeTick = 0xFF586474,
     warning = 0xFF855300, critical = 0xFFB42332, success = 0xFF24734C, border = 0xFF7B8490,
 )
+
+private val defaultGaugeAppearance = GaugeAppearanceResolver.resolve(GaugeAppearanceConfig(), GraphiteTheme)
+internal val LocalGaugeAppearance = compositionLocalOf { defaultGaugeAppearance }
 
 private val legacyGraphite = ThemeConfig(
     name = "Graphite", primary = 0xFF52FF8A, secondary = 0xFFFFC66D,
@@ -66,9 +73,15 @@ private val NtuTypography = Typography(
 )
 
 @Composable
-fun NtuTheme(config: ThemeConfig = ThemeConfig(), reduceMotion: Boolean = false, content: @Composable () -> Unit) {
-    // Upgrade only the old stock chrome; preserve deliberately customized palettes and gauge colors.
+fun NtuTheme(
+    config: ThemeConfig = ThemeConfig(),
+    reduceMotion: Boolean = false,
+    gaugeAppearance: GaugeAppearanceConfig = GaugeAppearanceConfig(),
+    content: @Composable () -> Unit,
+) {
+    // Upgrade only the old stock chrome and preserve deliberately customized app palettes.
     val chrome = effectiveAppTheme(config)
+    val gauges = remember(gaugeAppearance, chrome) { GaugeAppearanceResolver.resolve(gaugeAppearance, chrome) }
     // Derive every Material surface: the default purple containers must never leak into custom themes.
     val background = Color(chrome.background)
     val surface = Color(chrome.card)
@@ -102,7 +115,10 @@ fun NtuTheme(config: ThemeConfig = ThemeConfig(), reduceMotion: Boolean = false,
         inverseSurface = foreground, inverseOnSurface = surface,
         inversePrimary = if (light) GraphiteTheme.primary.let(::Color) else DaylightTheme.primary.let(::Color),
     )
-    CompositionLocalProvider(LocalNtuReduceMotion provides reduceMotion) {
+    CompositionLocalProvider(
+        LocalNtuReduceMotion provides reduceMotion,
+        LocalGaugeAppearance provides gauges,
+    ) {
         MaterialTheme(
             colorScheme = scheme,
             typography = NtuTypography,
