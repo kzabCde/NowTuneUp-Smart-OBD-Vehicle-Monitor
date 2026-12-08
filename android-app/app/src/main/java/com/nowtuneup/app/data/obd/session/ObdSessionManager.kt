@@ -21,6 +21,10 @@ import com.nowtuneup.app.domain.model.ObdError
 import com.nowtuneup.app.domain.model.VehicleIdentity
 import com.nowtuneup.app.domain.model.VehicleProfileRecord
 import com.nowtuneup.app.domain.model.VehicleReading
+import com.nowtuneup.app.domain.model.TelemetryFreshnessSource
+import com.nowtuneup.app.domain.model.TelemetryFreshness
+import com.nowtuneup.app.domain.model.DashboardPreferences
+import com.nowtuneup.app.domain.model.DataFreshness
 import java.util.ArrayDeque
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -86,6 +90,12 @@ class ObdSessionManager @Inject constructor(
     @Volatile
     private var requestedPids: Set<Int>? = DEFAULT_CORE_DEMAND
 
+    @Volatile private var freshnessPreferences = DashboardPreferences()
+
+    fun setFreshnessPreferences(preferences: DashboardPreferences) {
+        freshnessPreferences = preferences
+    }
+
     suspend fun connect(): Result<Unit> {
         pauseAndJoin()
         _supportedPids.value = emptySet()
@@ -135,6 +145,9 @@ class ObdSessionManager @Inject constructor(
                 reading.copy(
                     supported = if (reading.pid == DerivedPids.TURBO_PRESSURE) turboSupported else reading.pid in discovered,
                     value = null,
+                    sourceTimeNanos = null,
+                    expectedIntervalMillis = null,
+                    freshnessSources = emptyList(),
                 )
             }
         }
@@ -154,7 +167,7 @@ class ObdSessionManager @Inject constructor(
         _supportedPids.value = emptySet()
         elm327.resetInitializationState()
         transport.disconnect()
-        _readings.update { readings -> readings.map { it.copy(value = null) } }
+        _readings.update { readings -> readings.map { it.copy(value = null, sourceTimeNanos = null, expectedIntervalMillis = null, freshnessSources = emptyList()) } }
         updateSpeedReadiness()
     }
 
@@ -178,6 +191,9 @@ class ObdSessionManager @Inject constructor(
 
         polling = scope.launch {
             previous?.join()
+            val intervals = PidIntervalTracker()
+            var performanceMode = _performanceSampling.value
+            var activePhysical = standardScheduler.snapshot().mapTo(mutableSetOf()) { it.pid }
             var consecutiveHealthFailures = 0
             var failedSoftRecoveries = 0
             var successfulCommands = 0L
@@ -187,10 +203,20 @@ class ObdSessionManager @Inject constructor(
                 while (isActive && connectionState.value == ConnectionState.CONNECTED) {
                     val demand = requestedPids
                     if (demand != appliedDemand) {
-                        standardScheduler.updateDemand(PhysicalPidDemand.resolve(demand, pollablePids))
+                        val resolved = PhysicalPidDemand.resolve(demand, pollablePids)
+                        if (resolved != activePhysical) {
+                            intervals.reset()
+                            activePhysical = resolved.toMutableSet()
+                            standardScheduler.updateDemand(resolved)
+                        }
                         appliedDemand = demand
                     }
-                    val slot = if (_performanceSampling.value) nextPerformanceSlot() else standardScheduler.next()
+                    val performance = _performanceSampling.value
+                    if (performance != performanceMode) {
+                        intervals.reset()
+                        performanceMode = performance
+                    }
+                    val slot = if (performance) nextPerformanceSlot() else standardScheduler.next()
                     if (slot == null) {
                         delay(120L)
                         continue
@@ -206,7 +232,7 @@ class ObdSessionManager @Inject constructor(
                             timeoutMillis = timeoutFor(slot.group),
                             retryLimit = 0,
                         ).onSuccess { reading ->
-                            val value = reading.value ?: return@onSuccess
+                            val value = reading.value?.takeIf { it.isFinite() } ?: return@onSuccess
                             val responseReceivedAtNanos = SystemClock.elapsedRealtimeNanos()
                             val latencyMillis = ((responseReceivedAtNanos - commandSentAtNanos) / 1_000_000L).coerceAtLeast(0L)
                             commandSucceeded = true
@@ -220,6 +246,7 @@ class ObdSessionManager @Inject constructor(
                                 value = value,
                                 commandSentAtNanos = commandSentAtNanos,
                                 responseReceivedAtNanos = responseReceivedAtNanos,
+                                expectedIntervalMillis = if (performance) null else intervals.record(reading.pid, responseReceivedAtNanos),
                             )
                             if (health.totalCommands > 0 && health.totalCommands % PROFILE_HEALTH_SAVE_INTERVAL == 0L) {
                                 persistVehicleProfile(health.recommendedMode.name)
@@ -248,6 +275,11 @@ class ObdSessionManager @Inject constructor(
                         _adapterHealth.value = healthTracker.recordFailure()
                         logger.error("Polling", "Unexpected PID loop error; keeping session alive", unexpected)
                         consecutiveHealthFailures += 1
+                    }
+
+                    if (!commandSucceeded) {
+                        intervals.reset()
+                        invalidateFailedReading(slot.pid)
                     }
 
                     if (hardFailure != null) {
@@ -553,46 +585,79 @@ class ObdSessionManager @Inject constructor(
             message.contains("connection reset", ignoreCase = true)
     }
 
+    private fun invalidateFailedReading(pid: Int) {
+        val pressureFailure = pid == DerivedPids.MAP || pid == DerivedPids.BAROMETRIC_PRESSURE
+        if (pressureFailure) {
+            turboEstimator.reset()
+            _turboQuality.value = TurboDataQuality.STALE
+        }
+        if (pid == ENGINE_RPM_PID) {
+            latestRpm = null
+            latestRpmAtMillis = 0L
+        }
+        _readings.update { readings ->
+            readings.map {
+                if (it.pid == pid || pressureFailure && it.pid == DerivedPids.TURBO_PRESSURE)
+                    it.copy(value = null, expectedIntervalMillis = null, freshnessSources = emptyList())
+                else it
+            }
+        }
+    }
+
     private fun publish(
         pid: Int,
         value: Double,
         commandSentAtNanos: Long,
         responseReceivedAtNanos: Long,
+        expectedIntervalMillis: Long?,
     ) {
         val now = System.currentTimeMillis()
+        val elapsedMillis = responseReceivedAtNanos / 1_000_000L
         if (pid == ENGINE_RPM_PID) {
             latestRpm = value
-            latestRpmAtMillis = now
+            latestRpmAtMillis = elapsedMillis
         }
-        if (pid == DerivedPids.MAP && now - latestRpmAtMillis in 0..SPEED_FRESH_MILLIS &&
+        if (pid == DerivedPids.MAP && elapsedMillis - latestRpmAtMillis in 0..SPEED_FRESH_MILLIS &&
             (latestRpm ?: Double.MAX_VALUE) <= KOEO_MAX_RPM
         ) {
-            turboEstimator.calibrateBarometricBaseline(value, now)
+            turboEstimator.calibrateBarometricBaseline(value, elapsedMillis)
         }
+        val prior = _readings.value
+        val preferences = freshnessPreferences
+        fun sourceWindow(sourcePid: Int): Long {
+            val interval = if (sourcePid == pid) expectedIntervalMillis else prior.firstOrNull { it.pid == sourcePid }?.expectedIntervalMillis
+            return TelemetryFreshness.window(preferences, interval).staleAfterMillis
+        }
+        val mapLimit = sourceWindow(DerivedPids.MAP)
+        val baroLimit = sourceWindow(DerivedPids.BAROMETRIC_PRESSURE)
         val estimate = if (pid == DerivedPids.MAP || pid == DerivedPids.BAROMETRIC_PRESSURE) {
             turboEstimator.update(
                 pid = pid,
                 valueKpa = value,
-                nowMillis = now,
+                nowMillis = elapsedMillis,
                 mapPid = DerivedPids.MAP,
                 baroPid = DerivedPids.BAROMETRIC_PRESSURE,
+                mapFreshnessMillis = mapLimit,
+                baroFreshnessMillis = baroLimit,
             )
         } else {
-            turboEstimator.current(now)
+            turboEstimator.current(elapsedMillis, mapLimit, baroLimit)
         }
         _turboQuality.value = estimate.quality
 
         _readings.update { readings ->
             val physical = readings.map { reading ->
-                if (reading.pid == pid) reading.copy(value = value, updatedAt = now, sourceTimeNanos = responseReceivedAtNanos)
+                if (reading.pid == pid) reading.copy(value = value, updatedAt = now, sourceTimeNanos = responseReceivedAtNanos,
+                    expectedIntervalMillis = expectedIntervalMillis, freshnessSources = emptyList())
                 else reading
             }
             val map = physical.firstOrNull { it.pid == DerivedPids.MAP }
             val baro = physical.firstOrNull { it.pid == DerivedPids.BAROMETRIC_PRESSURE }
             val sourcePair = listOfNotNull(map, baro)
             val sourcesValid = sourcePair.size == 2 && sourcePair.all {
-                it.supported && it.value?.isFinite() == true && it.sourceTimeNanos != null &&
-                    now - it.updatedAt in 0..TURBO_SOURCE_FRESH_MILLIS
+                it.sourceTimeNanos != null && TelemetryFreshness.classify(
+                    it, ConnectionState.CONNECTED, now, preferences, responseReceivedAtNanos,
+                ) in setOf(DataFreshness.LIVE, DataFreshness.DELAYED)
             }
             physical.map { reading ->
                 when (reading.pid) {
@@ -604,6 +669,10 @@ class ObdSessionManager @Inject constructor(
                             supported = turboSupported,
                             updatedAt = sourcePair.minOfOrNull { it.updatedAt } ?: 0L,
                             sourceTimeNanos = if (sourcesValid) sourcePair.mapNotNull { it.sourceTimeNanos }.minOrNull() else null,
+                            expectedIntervalMillis = null,
+                            freshnessSources = if (sourcesValid) sourcePair.map {
+                                TelemetryFreshnessSource(it.updatedAt, it.sourceTimeNanos, it.expectedIntervalMillis)
+                            } else emptyList(),
                         )
                     }
 
@@ -688,7 +757,6 @@ class ObdSessionManager @Inject constructor(
         private const val MIN_READY_RATE_HZ = 0.8
         private const val SPEED_FRESH_MILLIS = 1_800L
         private const val KOEO_MAX_RPM = 50.0
-        private const val TURBO_SOURCE_FRESH_MILLIS = 3_000L
         private val DEFAULT_CORE_DEMAND = setOf(0x0C, 0x0D, 0x05)
         private val TELEMETRY_PIDS = StandardPids.all.mapTo(mutableSetOf()) { it.pid }
 

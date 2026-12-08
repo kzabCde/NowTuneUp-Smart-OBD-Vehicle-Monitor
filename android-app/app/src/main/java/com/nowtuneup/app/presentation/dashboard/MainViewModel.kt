@@ -36,6 +36,10 @@ import com.nowtuneup.app.domain.model.ReadingStats
 import com.nowtuneup.app.domain.model.RefreshRate
 import com.nowtuneup.app.domain.model.ThemeConfig
 import com.nowtuneup.app.domain.model.VehicleReading
+import com.nowtuneup.app.domain.model.TelemetryFreshness
+import com.nowtuneup.app.domain.model.DataFreshness
+import android.os.SystemClock
+import kotlinx.coroutines.flow.collectLatest
 import com.nowtuneup.app.util.DisplayReadingAdapter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -153,6 +157,7 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             dashboardPreferences.collect { preferences ->
                 session.setRefreshInterval(preferences.refreshRate.intervalMillis)
+                session.setFreshnessPreferences(preferences)
                 logger.setEnabled(preferences.diagnosticLogging)
                 if (
                     connection.value == ConnectionState.DISCONNECTED &&
@@ -189,7 +194,20 @@ class MainViewModel @Inject constructor(
             combine(readings, connection) { values, state -> values to state }.collect { (current, state) ->
                 liveSessions.ingest(current, state == ConnectionState.CONNECTED)
                 updateStats(current)
-                evaluateAlerts(current)
+            }
+        }
+        viewModelScope.launch {
+            combine(readings, connection, dashboardPreferences, dashboards) { values, state, preferences, _ ->
+                Triple(values, state, preferences)
+            }.collectLatest { (current, state, preferences) ->
+                // Clear expired alerts even when no ECU response arrives.
+                while (true) {
+                    val now = System.currentTimeMillis()
+                    val elapsed = SystemClock.elapsedRealtimeNanos()
+                    evaluateAlerts(current, now, elapsed)
+                    val next = TelemetryFreshness.nextExpirationDelay(current, state, now, preferences, elapsed) ?: break
+                    delay(next)
+                }
             }
         }
         viewModelScope.launch {
@@ -572,8 +590,8 @@ class MainViewModel @Inject constructor(
         val next = _readingStats.value.toMutableMap()
         current.forEach { reading ->
             val value = reading.value ?: return@forEach
-            if (!reading.supported || !value.isFinite() || connection.value != ConnectionState.CONNECTED ||
-                System.currentTimeMillis() - reading.updatedAt !in 0..dashboardPreferences.value.staleAfterMillis) return@forEach
+            if (TelemetryFreshness.classify(reading, connection.value, System.currentTimeMillis(),
+                    dashboardPreferences.value, SystemClock.elapsedRealtimeNanos()) != DataFreshness.LIVE) return@forEach
             val previous = next[reading.pid]
             next[reading.pid] = ReadingStats(
                 minimum = previous?.minimum?.let { minOf(it, value) } ?: value,
@@ -585,24 +603,25 @@ class MainViewModel @Inject constructor(
         _readingStats.value = next
     }
 
-    private fun evaluateAlerts(current: List<VehicleReading>) {
+    private fun evaluateAlerts(current: List<VehicleReading>, now: Long, elapsed: Long) {
         val preferences = dashboardPreferences.value
-        val selected = dashboards.value.firstOrNull { it.id == preferences.selectedDashboardId } ?: return
+        val selected = dashboards.value.firstOrNull { it.id == preferences.selectedDashboardId }
+        if (selected == null) {
+            previousAlertSeverity.clear()
+            _activeAlerts.value = emptyList()
+            return
+        }
         val widgets = (selected.portrait.widgets + selected.landscape.widgets).distinctBy { it.id }
         val readingsByPid = current.associateBy { it.pid }
-        val now = System.currentTimeMillis()
         val alerts = mutableListOf<DashboardAlert>()
 
         widgets.forEach { widget ->
             val nativeReading = readingsByPid[widget.pid]
             val displayReading = DisplayReadingAdapter.reading(nativeReading, widget.unit)
             val value = displayReading?.value
-            val fresh = (
-                connection.value == ConnectionState.CONNECTED && nativeReading != null &&
-                    nativeReading.supported && value?.isFinite() == true &&
-                    now - nativeReading.updatedAt in 0..preferences.staleAfterMillis
-                )
-            if (!fresh) {
+            if (value == null || !value.isFinite() ||
+                TelemetryFreshness.classify(nativeReading, connection.value, now, preferences, elapsed) != DataFreshness.LIVE
+            ) {
                 previousAlertSeverity[widget.id] = AlertSeverity.NORMAL
                 return@forEach
             }

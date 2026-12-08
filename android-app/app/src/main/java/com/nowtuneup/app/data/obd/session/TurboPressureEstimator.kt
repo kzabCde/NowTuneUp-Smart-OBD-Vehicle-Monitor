@@ -52,9 +52,13 @@ class TurboPressureEstimator(
         lastRawValue = 0.0
     }
 
-    fun update(pid: Int, valueKpa: Double, nowMillis: Long, mapPid: Int, baroPid: Int): TurboPressureEstimate {
+    fun update(
+        pid: Int, valueKpa: Double, nowMillis: Long, mapPid: Int, baroPid: Int,
+        mapFreshnessMillis: Long = staleAfterMillis,
+        baroFreshnessMillis: Long = barometricStaleAfterMillis,
+    ): TurboPressureEstimate {
         if (!valueKpa.isFinite() || valueKpa !in 20.0..300.0) {
-            return current(nowMillis).copy(quality = TurboDataQuality.INVALID)
+            return current(nowMillis, mapFreshnessMillis, baroFreshnessMillis).copy(quality = TurboDataQuality.INVALID)
         }
 
         when (pid) {
@@ -70,19 +74,19 @@ class TurboPressureEstimator(
                 baroSample = Sample(stableBaseline, nowMillis)
             }
 
-            else -> return current(nowMillis)
+            else -> return current(nowMillis, mapFreshnessMillis, baroFreshnessMillis)
         }
 
-        return recalculate(nowMillis)
+        return recalculate(nowMillis, mapFreshnessMillis, baroFreshnessMillis)
     }
 
     /** Returns the last estimate without re-running smoothing. */
-    fun current(nowMillis: Long): TurboPressureEstimate {
+    fun current(nowMillis: Long, mapFreshnessMillis: Long = staleAfterMillis, baroFreshnessMillis: Long = barometricStaleAfterMillis): TurboPressureEstimate {
         val map = mapSample ?: return unavailable(nowMillis)
         val baro = baroSample ?: return unavailable(nowMillis)
         val mapAge = (nowMillis - map.at).coerceAtLeast(0L)
         val baroAge = (nowMillis - baro.at).coerceAtLeast(0L)
-        if (mapAge > staleAfterMillis || baroAge > barometricStaleAfterMillis) {
+        if (mapAge > mapFreshnessMillis || baroAge > baroFreshnessMillis) {
             return TurboPressureEstimate(
                 valueKpa = null,
                 rawKpa = lastRawValue,
@@ -103,7 +107,7 @@ class TurboPressureEstimator(
         )
     }
 
-    private fun recalculate(nowMillis: Long): TurboPressureEstimate {
+    private fun recalculate(nowMillis: Long, mapFreshnessMillis: Long, baroFreshnessMillis: Long): TurboPressureEstimate {
         val map = mapSample ?: return unavailable(nowMillis)
         val baro = baroSample ?: return unavailable(nowMillis)
         val raw = map.value - baro.value
@@ -125,7 +129,7 @@ class TurboPressureEstimator(
         var next = if (previous == null) raw else previous + alpha * (raw - previous)
         if (abs(next) <= zeroDeadbandKpa) next = 0.0
         filteredValue = next
-        return current(nowMillis)
+        return current(nowMillis, mapFreshnessMillis, baroFreshnessMillis)
     }
 
     private fun unavailable(nowMillis: Long) = TurboPressureEstimate(
