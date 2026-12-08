@@ -27,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -229,8 +230,10 @@ private fun CustomHudCanvas(
                     .padding(3.dp)
                     .zIndex(widget.zIndex.toFloat()),
             ) {
-                ReactiveDashboardWidget(widget, readings, readingStats, readingFlow, statsFlow,
-                    preferences, connectionState, dtcCount)
+                key(widget.id, widget.pid) {
+                    ReactiveDashboardWidget(widget, readings, readingStats, readingFlow, statsFlow,
+                        preferences, connectionState, dtcCount)
+                }
             }
         }
     }
@@ -251,12 +254,12 @@ private fun ReactiveDashboardWidget(
         val selected = remember(readingFlow, widget.pid) {
             readingFlow.map { values -> values.firstOrNull { it.pid == widget.pid } }.distinctUntilChanged()
         }
-        val value by selected.collectAsState(initial = readingFlow.value.firstOrNull { it.pid == widget.pid })
+        val value by selected.collectAsState(initial = null)
         value
     }
     val nativeStats = if (statsFlow == null) fallbackStats[widget.pid] else {
         val selected = remember(statsFlow, widget.pid) { statsFlow.map { it[widget.pid] }.distinctUntilChanged() }
-        val value by selected.collectAsState(initial = statsFlow.value[widget.pid])
+        val value by selected.collectAsState(initial = null)
         value
     }
     val rpm = if (widget.shiftLight?.enabled != true) null else if (widget.pid == StandardPids.ENGINE_RPM) nativeReading
@@ -265,7 +268,7 @@ private fun ReactiveDashboardWidget(
             val selected = remember(readingFlow) {
                 readingFlow.map { values -> values.firstOrNull { it.pid == StandardPids.ENGINE_RPM } }.distinctUntilChanged()
             }
-            val value by selected.collectAsState(initial = readingFlow.value.firstOrNull { it.pid == StandardPids.ENGINE_RPM })
+            val value by selected.collectAsState(initial = null)
             value
         }
     val now = liveReadingTimeMillis(listOfNotNull(nativeReading, rpm), connectionState, preferences)
