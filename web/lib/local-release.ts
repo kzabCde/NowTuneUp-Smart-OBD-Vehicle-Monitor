@@ -1,16 +1,16 @@
 import type { ReleaseInfo } from "@/lib/validation/releases";
 
 export const localRelease: ReleaseInfo = {
-  "version": "1.19.3",
-  "tagName": "v1.19.3",
-  "versionCode": 32,
-  "apkName": "NowTuneUp-v1.19.3-release.apk",
-  "apkSize": 13186970,
-  "downloadUrl": "https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/releases/download/v1.19.3/NowTuneUp-v1.19.3-release.apk",
-  "sha256": "b89509faa2c05a85f2dc0babed84f2a4396c3587c5ee365bfd8c9eeb5ef6f531",
+  "version": "1.19.4",
+  "tagName": "v1.19.4",
+  "versionCode": 33,
+  "apkName": "NowTuneUp-v1.19.4-release.apk",
+  "apkSize": 13219738,
+  "downloadUrl": "https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/releases/download/v1.19.4/NowTuneUp-v1.19.4-release.apk",
+  "sha256": "ff4149f6806dae16ddcaaf3bc9e733565f192891fa49899711907514d26d7423",
   "minimumAndroid": "Android 8.0",
-  "publishedAt": "2026-12-06T18:29:16Z",
-  "releaseNotes": "# NowTuneUp 1.19.3 — Live Data Stability\n\nAndroid version **1.19.3**, build code **32**, Android 8.0 or newer.\n\n- The dashboard and Live Data screen display ECU readings as they arrive. Analog needles follow the latest reading, and expired readings clear from the live display.\n- The home screen opens without a timed splash screen and gives immediate access to Live Data while saved dashboards open.\n- OBD polling includes all requested sensors supported by the vehicle and the app. VIN reads are available on demand in Diagnostics, keeping the live polling queue available for sensor readings.\n\nUpdate frequency depends on the vehicle ECU and ELM327 adapter.\n\n\n## What's Changed\n* Release NowTuneUp 1.19.2 signed APK download on website by @kzabCde in https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/pull/51\n* Release NowTuneUp 1.19.3 for live data stability by @kzabCde in https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/pull/52\n\n\n**Full Changelog**: https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/compare/v1.19.2...v1.19.3"
+  "publishedAt": "2026-12-08T11:21:36Z",
+  "releaseNotes": "# NowTuneUp 1.19.4 — Gauge and Dashboard Update\n\nAndroid version **1.19.4**, build code **33**, Android 8.0 or newer.\n\n- Analog gauges have a layered dial, a numbered scale, and colored warning zones. Digital gauges pair a large readout with a segmented scale.\n- Configure Shift Light inside either gauge style. Each gauge can use live engine RPM for its stages and redline, even when its main readout shows another sensor. Saved standalone Shift Light settings migrate into gauges.\n- Create dashboards from a template or a blank canvas, preview gauge settings before saving, and return to Live Data when leaving connection setup.\n\n\n## What's Changed\n* Publish NowTuneUp 1.19.3 signed APK on the website by @kzabCde in https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/pull/53\n* Release NowTuneUp 1.19.4 gauges and dashboard flow by @kzabCde in https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/pull/54\n\n\n**Full Changelog**: https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/compare/v1.19.3...v1.19.4"
 };
 
 export function getLocalRelease(version?: string) {
