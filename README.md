@@ -1,8 +1,8 @@
 # NowTuneUp (NTU)
 
-Native UI redesign development is documented in [the audit and migration guide](docs/development/professional-redesign.md). Production release assets are managed separately from this development work.
+Native UI redesign development is documented in [the audit and migration guide](docs/development/professional-redesign.md). The v1.19.5 candidate is described in [polling optimization](docs/development/v1.19.5-polling-optimization.md) and [release notes](docs/releases/v1.19.5.md). Production release assets are managed separately; this candidate is not yet published.
 
-NowTuneUp is a local-first Android vehicle monitor and its official Next.js product/release website. The Android app reads standardized, read-only OBD-II data through an ELM327-compatible USB adapter. The website explains compatibility and installation, discovers signed APKs from GitHub Releases on the server, and redirects downloads only to trusted GitHub assets.
+NowTuneUp is a local-first Android vehicle monitor and its official Next.js product/release website. The Android app reads standardized, read-only OBD-II data through ELM327-compatible USB OTG and Bluetooth Classic adapters. The website explains compatibility and installation, discovers signed APKs from GitHub Releases on the server, and redirects downloads only to trusted GitHub assets.
 
 ## Monorepo
 
@@ -34,7 +34,7 @@ No standalone backend exists. GitHub Releases is the production artifact store a
 - Compose Material 3 automotive dashboard, portrait/landscape layout, live-data search, read-only DTC scan, local trips, settings, CSV writer, Room and DataStore.
 - `ObdTransport` abstraction with debug mock and usb-serial-for-android implementation.
 - Serialized, timeout-bounded commands; sequential `ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATSP0`; Mode 01 PID parsing and read-only Mode 03.
-- There is no internet permission and no ECU write/DTC clear command.
+- There is no internet permission. The normal monitoring and diagnostic UI is read-only; legacy internal DTC clear code is not a supported user-facing feature.
 
 Hardware requires Android USB Host/OTG, an ELM327-compatible USB adapter, and an OBD-II vehicle. The serial library supports common CDC ACM, FTDI, CP210x, CH340/CH341, and PL2303 devices. Adapter and vehicle behavior still requires physical testing.
 
@@ -48,10 +48,10 @@ cd android-app
 ./gradlew assembleDebug
 ```
 
-Debug output: `android-app/app/build/outputs/apk/debug/NowTuneUp-debug.apk`.
-Release output: `android-app/app/build/outputs/apk/release/NowTuneUp-v1.0.0-release.apk` (unsigned without configured credentials).
+Debug output: `android-app/app/build/outputs/apk/debug/NowTuneUp-v1.19.5-ui-test.apk`.
+Release candidate output: `android-app/app/build/outputs/apk/release/NowTuneUp-v1.19.5-release.apk` (unsigned without configured credentials; not publishable).
 
-Debug builds use mock OBD by default; release builds always default to USB. Mock responses exercise changing telemetry and a stored DTC without hardware.
+Mock OBD is not enabled by default. BLE remains an experimental, disabled transport. Standard polling uses equal round-robin for demanded supported PIDs; active Time Slip uses speed priority and OBD-only timing. See the development guide for limits and validation.
 
 ## Website
 
@@ -94,7 +94,7 @@ Artifacts are `NowTuneUp-v1.0.0-release.apk` and `NowTuneUp-v1.0.0-release.apk.s
 
 ## Safety, privacy, and security
 
-Vehicle data remains on-device unless the user explicitly exports a CSV. NowTuneUp is informational and read-only: it does not flash, code, clear codes, or modify vehicle systems. Park safely before using it; a PID or DTC is not a mechanical diagnosis. Release downloads never come from `web/public` and fallback pages never invent an APK.
+Vehicle data remains on-device unless the user explicitly exports a CSV. NowTuneUp is informational and read-only: it does not flash, code, clear codes, or modify vehicle systems. Park safely before using it; a PID or DTC is not a mechanical diagnosis. The website bundles the last verified stable APK in `web/public/downloads/NowTuneUp.apk`; signed GitHub Release assets are the source of truth. The candidate never changes public download facts before publication and verified synchronization.
 
 ## Known limitations
 

@@ -46,7 +46,8 @@ jobs:
       - name: Test, lint, and build debug APK
         run: |
           set -o pipefail
-          ./gradlew clean test lint assembleDebug --stacktrace --info 2>&1 | tee gradle-build.log
+          ./gradlew clean test assembleDebug assembleRelease assembleDebugAndroidTest --stacktrace --info 2>&1 | tee gradle-build.log
+          ./gradlew lintDebug lintRelease --stacktrace --info 2>&1 | tee -a gradle-build.log
       - name: Capture debug runtime dependencies after failure
         if: failure()
         run: ./gradlew :app:dependencies --configuration debugRuntimeClasspath --no-daemon --stacktrace > debug-deps.txt 2>&1 || true
