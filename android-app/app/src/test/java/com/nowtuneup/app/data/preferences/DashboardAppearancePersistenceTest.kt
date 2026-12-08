@@ -79,19 +79,7 @@ class DashboardAppearancePersistenceTest {
         val before = DashboardPreferences(selectedDashboardId = "custom-dash", touchLock = true)
         val appearance = GaugeAppearanceConfig(
             palette = GaugePalette.CUSTOM,
-            customColors = GaugeColorScheme(
-                accent = 0xFF37D67A,
-                numericValue = 0xFFF0F3FF,
-                needle = 0xFF00C8FF,
-                activeSegment = 0xFF37D67A,
-                inactiveSegment = 0xFF242830,
-                scale = 0xFF91A2BC,
-                label = 0xFFAFBCCF,
-                background = 0xFF151922,
-                bezel = 0xFF343B47,
-                warning = 0xFFFFB300,
-                critical = 0xFFFF5252,
-            ),
+            customColors = customColors,
             numberFont = GaugeNumberFont.CLASSIC,
             numberScalePercent = 125,
             numberWeight = GaugeNumberWeight.MEDIUM,
@@ -103,6 +91,45 @@ class DashboardAppearancePersistenceTest {
         assertEquals(before.copy(gaugeAppearance = appearance), decodeDashboardPreferences(updated))
         val updatedSibling = updateDashboardPreferencesJson(updated) { it.copy(hudMirror = false) }
         assertEquals(appearance, decodeDashboardPreferences(updatedSibling).gaugeAppearance)
+    }
+
+    @Test
+    fun builtInPalettesSurviveTransactionsWithOrWithoutRememberedColors() {
+        val builtIns = listOf(
+            GaugePalette.GRAPHITE_BLUE,
+            GaugePalette.MOTORSPORT_RED,
+            GaugePalette.AMBER,
+            GaugePalette.CYAN,
+            GaugePalette.EMERALD,
+            GaugePalette.MONOCHROME,
+        )
+        for (rememberedColors in listOf(null, customColors)) {
+            val initial = DashboardPreferences(
+                selectedDashboardId = "night",
+                gaugeAppearance = GaugeAppearanceConfig(
+                    palette = if (rememberedColors != null) GaugePalette.CUSTOM else GaugePalette.GRAPHITE_BLUE,
+                    customColors = rememberedColors,
+                    numberFont = GaugeNumberFont.MODERN,
+                ),
+            )
+            var json = encodeDashboardPreferences(initial)
+            for (palette in builtIns) {
+                json = updateDashboardPreferencesJson(json) {
+                    it.copy(gaugeAppearance = it.gaugeAppearance.copy(palette = palette))
+                }
+                val savedPalette = JsonParser.parseString(json).asJsonObject
+                    .getAsJsonObject("gaugeAppearance").get("palette").asString
+                val expected = initial.copy(gaugeAppearance = initial.gaugeAppearance.copy(palette = palette))
+                assertEquals(palette.name, savedPalette)
+                assertEquals(expected, decodeDashboardPreferences(json))
+            }
+            if (rememberedColors != null) {
+                val restored = updateDashboardPreferencesJson(json) {
+                    it.copy(gaugeAppearance = it.gaugeAppearance.copy(palette = GaugePalette.CUSTOM))
+                }
+                assertEquals(initial, decodeDashboardPreferences(restored))
+            }
+        }
     }
 
     @Test
@@ -153,4 +180,18 @@ class DashboardAppearancePersistenceTest {
         assertEquals(80, decodeDashboardPreferences(updated).hudBrightnessPercent)
         assertTrue(decodeDashboardPreferences(updated).hudMode)
     }
+
+    private val customColors = GaugeColorScheme(
+        accent = 0xFF37D67A,
+        numericValue = 0xFFF0F3FF,
+        needle = 0xFF00C8FF,
+        activeSegment = 0xFF37D67A,
+        inactiveSegment = 0xFF242830,
+        scale = 0xFF91A2BC,
+        label = 0xFFAFBCCF,
+        background = 0xFF151922,
+        bezel = 0xFF343B47,
+        warning = 0xFFFFB300,
+        critical = 0xFFFF5252,
+    )
 }

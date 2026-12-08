@@ -20,6 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -171,7 +175,8 @@ private fun CompactGauge(
                     )
                 }
                 GaugeValue(
-                    text, digit, style, Modifier.weight(1f).fillMaxSize(), preferredSize = if (tall) 32 else 22,
+                    text, digit, style, binding.severity, Modifier.weight(1f).fillMaxSize(),
+                    preferredSize = if (tall) 32 else 22,
                     alignment = if (config.showLabel && !tall) Alignment.CenterEnd else Alignment.Center,
                 )
                 if (showUnit) {
@@ -207,7 +212,7 @@ private fun DigitalGaugeFace(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            GaugeValue(text, digit, style, Modifier.fillMaxWidth().weight(1f))
+            GaugeValue(text, digit, style, binding.severity, Modifier.fillMaxWidth().weight(1f))
             when {
                 binding.value == null -> GaugeUnit("Unavailable", style.label)
                 config.showUnit && binding.unit != DisplayUnit.NONE -> GaugeUnit(binding.unit.label(), style.label)
@@ -258,7 +263,10 @@ private fun DialGaugeFace(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     val readoutHeight = if (diameter >= 115.dp) diameter * 0.23f else diameter * 0.29f
-                    GaugeValue(text, digit, style, Modifier.fillMaxWidth(0.63f).height(readoutHeight))
+                    GaugeValue(
+                        text, digit, style, binding.severity,
+                        Modifier.fillMaxWidth(0.63f).height(readoutHeight),
+                    )
                     if (diameter >= 105.dp) {
                         when {
                             binding.value == null -> GaugeUnit("Unavailable", style.label)
@@ -289,22 +297,39 @@ private fun GaugeValue(
     text: String,
     color: Color,
     style: GaugeAppearance,
+    severity: AlertSeverity,
     modifier: Modifier,
     preferredSize: Int = 48,
     alignment: Alignment = Alignment.Center,
 ) {
     BoxWithConstraints(modifier, contentAlignment = alignment) {
+        val markerSize = if (severity == AlertSeverity.NORMAL) 0.dp
+        else minOf(16.dp, maxHeight * 0.55f, maxWidth * 0.24f)
+        val markerSpacing = minOf(3.dp, markerSize * 0.24f)
+        val textWidth = maxWidth - markerSize - markerSpacing
         val fontScale = LocalDensity.current.fontScale
         val size = minOf(
             preferredSize * style.numberScale,
             maxHeight.value * 0.81f / fontScale,
-            maxWidth.value / (text.length.coerceAtLeast(1) * 0.65f) / fontScale,
+            textWidth.value / (text.length.coerceAtLeast(1) * 0.65f) / fontScale,
         ).coerceAtLeast(7f)
-        Text(
-            text, color = color, fontSize = size.sp, lineHeight = size.sp,
-            fontWeight = style.numberWeight, fontFamily = FontFamily.Monospace,
-            maxLines = 1, overflow = TextOverflow.Clip,
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(markerSpacing), verticalAlignment = Alignment.CenterVertically) {
+            if (severity != AlertSeverity.NORMAL) {
+                val warning = severity == AlertSeverity.WARNING
+                Icon(
+                    imageVector = if (warning) Icons.Filled.Warning else Icons.Filled.Error,
+                    contentDescription = null, // The gauge description already announces the severity.
+                    modifier = Modifier.size(markerSize)
+                        .testTag(if (warning) "gauge-warning-indicator" else "gauge-critical-indicator"),
+                    tint = color,
+                )
+            }
+            Text(
+                text, color = color, fontSize = size.sp, lineHeight = size.sp,
+                fontWeight = style.numberWeight, fontFamily = FontFamily.Monospace,
+                maxLines = 1, overflow = TextOverflow.Clip,
+            )
+        }
     }
 }
 
@@ -368,7 +393,7 @@ private fun DialFace(
             val fraction = index.toFloat() / stepCount
             val major = index % majorInterval == 0
             drawLine(
-                style.tick.copy(alpha = if (major) 0.97f else 0.45f),
+                style.tick.copy(alpha = if (major) 0.97f else 0.74f),
                 point(fraction, radius * if (major) 0.70f else 0.78f),
                 point(fraction, radius * 0.83f), radius * if (major) 0.025f else 0.013f,
             )
@@ -414,15 +439,23 @@ private fun TelemetryStrip(
         val step = size.width / segmentCount
         val segmentWidth = step * 0.85f
         val corner = CornerRadius(minOf(size.height, segmentWidth) * 0.17f)
+        val trackOutline = minOf(1.dp.toPx(), size.height * 0.25f, segmentWidth * 0.25f)
         repeat(segmentCount) { index ->
             val center = (index + 0.5f) / segmentCount
             val zone = zones.lastOrNull { center >= it.start && center <= it.end }
-            val color = zone?.color ?: style.activeSegment
-            val dim = zone?.let { lerp(style.inactiveSegment, it.color, 0.32f) } ?: style.inactiveSegment
+            val colors = style.segmentColors(zone?.color)
             val left = Offset(index * step, 0f)
-            drawRoundRect(dim, left, Size(segmentWidth, size.height), corner)
+            if (colors.outlinedTrack) {
+                drawRoundRect(
+                    colors.track, left + Offset(trackOutline / 2f, trackOutline / 2f),
+                    Size(segmentWidth - trackOutline, size.height - trackOutline), corner,
+                    style = Stroke(trackOutline),
+                )
+            } else {
+                drawRoundRect(colors.track, left, Size(segmentWidth, size.height), corner)
+            }
             val fill = ((progress ?: 0f) * segmentCount - index).coerceIn(0f, 1f)
-            if (fill > 0f) drawRoundRect(color, left, Size(segmentWidth * fill, size.height), corner)
+            if (fill > 0f) drawRoundRect(colors.fill, left, Size(segmentWidth * fill, size.height), corner)
         }
     }
 }
@@ -466,6 +499,8 @@ private fun shiftIndicator(config: DashboardWidgetConfig, rpm: Double?): ShiftIn
 
 private data class GaugeZone(val start: Float, val end: Float, val color: Color)
 
+private data class SegmentColors(val fill: Color, val track: Color, val outlinedTrack: Boolean)
+
 private fun gaugeZones(config: DashboardWidgetConfig, binding: TelemetryGaugeBinding, style: GaugeAppearance): List<GaugeZone> {
     val threshold = config.threshold
     val shift = config.shiftLight?.takeIf {
@@ -496,11 +531,14 @@ private class GaugeAppearance(appearance: ResolvedGaugeAppearance) {
     val bezel = Color(colors.bezel)
     val label = readable(Color(colors.label), face)
     val digit = readable(Color(colors.numericValue), face)
-    val accent = Color(colors.accent)
-    val activeSegment = Color(colors.activeSegment)
-    val inactiveSegment = Color(colors.inactiveSegment)
+    private val activeSegment = contrastingGraphicColor(Color(colors.activeSegment), face)
+    private val inactiveSegment = Color(colors.inactiveSegment)
+    val accent = Color(colors.accent).takeIf { hasGraphicContrast(it, face) } ?: activeSegment
     val warning = Color(colors.warning)
     val critical = Color(colors.critical)
+    private val normalSegments = resolveSegmentColors(activeSegment, inactiveSegment)
+    private val warningSegments = resolveSegmentColors(warning, lerp(inactiveSegment, warning, 0.32f))
+    private val criticalSegments = resolveSegmentColors(critical, lerp(inactiveSegment, critical, 0.32f))
     val needle = Color(colors.needle)
     val needleHighlight = lerp(needle, label, 0.45f)
     val glow = needle.copy(alpha = 0.32f)
@@ -510,7 +548,27 @@ private class GaugeAppearance(appearance: ResolvedGaugeAppearance) {
         GaugeNumberWeight.MEDIUM -> FontWeight.Medium
         GaugeNumberWeight.BOLD -> FontWeight.Bold
     }
+
+    fun segmentColors(zoneColor: Color?): SegmentColors = when (zoneColor) {
+        critical -> criticalSegments
+        warning -> warningSegments
+        else -> normalSegments
+    }
+
+    private fun resolveSegmentColors(preferred: Color, track: Color): SegmentColors {
+        val fill = contrastingGraphicColor(preferred, face)
+        if (hasGraphicContrast(fill, track)) return SegmentColors(fill, track, outlinedTrack = false)
+        // A custom palette can use the same color for both states. An outline keeps the fill legible.
+        val outline = track.takeIf { hasGraphicContrast(it, face) } ?: fill
+        return SegmentColors(fill, outline, outlinedTrack = true)
+    }
 }
+
+private fun contrastingGraphicColor(preferred: Color, face: Color): Color =
+    preferred.takeIf { hasGraphicContrast(it, face) } ?: readable(preferred, face)
+
+private fun hasGraphicContrast(first: Color, second: Color): Boolean =
+    Contrast.ratio(first.toArgb().toLong(), second.toArgb().toLong()) >= 3.0
 
 private fun readable(preferred: Color, face: Color): Color = Color(
     Contrast.readableColor(preferred.toArgb().toLong(), face.toArgb().toLong(),

@@ -1,6 +1,6 @@
 package com.nowtuneup.app.domain.model
 
-enum class GaugePalette { GRAPHITE_BLUE, CUSTOM }
+enum class GaugePalette { GRAPHITE_BLUE, MOTORSPORT_RED, AMBER, CYAN, EMERALD, MONOCHROME, CUSTOM }
 
 enum class GaugeNumberFont { TECHNICAL, MODERN, MOTORSPORT, CLASSIC, SEGMENTED }
 
@@ -38,7 +38,7 @@ data class GaugeAppearanceConfig(
         val validColors = customColors?.takeIf { it.isValid() }
         val boundedSize = numberScalePercent.coerceIn(80, 140)
         return copy(
-            palette = if (validColors == null) GaugePalette.GRAPHITE_BLUE else palette,
+            palette = if (palette == GaugePalette.CUSTOM && validColors == null) GaugePalette.GRAPHITE_BLUE else palette,
             customColors = validColors,
             numberScalePercent = (boundedSize + 2) / 5 * 5,
         )
@@ -60,32 +60,13 @@ data class ResolvedGaugeAppearance(
 object GaugeAppearanceResolver {
     fun resolve(appearance: GaugeAppearanceConfig, theme: ThemeConfig): ResolvedGaugeAppearance {
         val config = appearance.normalized()
-        val colors = config.customColors
-            ?.takeIf { config.palette == GaugePalette.CUSTOM }
-            ?: graphiteBlue(theme)
+        val colors = if (config.palette == GaugePalette.CUSTOM) {
+            checkNotNull(config.customColors)
+        } else {
+            gaugePresetColors(config.palette, theme)
+        }
         return ResolvedGaugeAppearance(colors, config.numberFont, config.numberScalePercent, config.numberWeight)
-    }
-
-    private fun graphiteBlue(theme: ThemeConfig): GaugeColorScheme {
-        val defaults = ThemeConfig()
-        val bezel = theme.border.opaqueOr(defaults.border)
-        val accent = defaults.accent
-        return GaugeColorScheme(
-            accent = accent,
-            numericValue = theme.text.opaqueOr(defaults.text),
-            needle = theme.gaugeNeedle.opaqueOr(defaults.gaugeNeedle),
-            activeSegment = accent,
-            inactiveSegment = bezel,
-            scale = theme.gaugeTick.opaqueOr(defaults.gaugeTick),
-            label = theme.secondary.opaqueOr(defaults.secondary),
-            background = theme.card.opaqueOr(defaults.card),
-            bezel = bezel,
-            warning = theme.warning.opaqueOr(defaults.warning),
-            critical = theme.critical.opaqueOr(defaults.critical),
-        )
     }
 }
 
-private fun Long.isOpaqueArgb(): Boolean = this in 0xFF000000L..0xFFFFFFFFL
-
-private fun Long.opaqueOr(default: Long): Long = if (isOpaqueArgb()) this else default
+internal fun Long.isOpaqueArgb(): Boolean = this in 0xFF000000L..0xFFFFFFFFL

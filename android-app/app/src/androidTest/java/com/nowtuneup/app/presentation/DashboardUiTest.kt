@@ -1,5 +1,6 @@
 package com.nowtuneup.app.presentation
 
+import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -8,10 +9,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
@@ -33,8 +37,11 @@ import com.nowtuneup.app.domain.model.GaugeAppearanceResolver
 import com.nowtuneup.app.domain.model.GaugeNumberWeight
 import com.nowtuneup.app.domain.model.GaugePalette
 import com.nowtuneup.app.domain.model.GaugeStyle
+import com.nowtuneup.app.domain.model.HUD_CANVAS_COLUMNS
+import com.nowtuneup.app.domain.model.HUD_CANVAS_ROWS
 import com.nowtuneup.app.domain.model.ShiftLightConfig
 import com.nowtuneup.app.domain.model.VehicleReading
+import com.nowtuneup.app.domain.model.WarningThreshold
 import com.nowtuneup.app.presentation.theme.DaylightTheme
 import com.nowtuneup.app.presentation.theme.GraphiteTheme
 import com.nowtuneup.app.presentation.theme.NtuTheme
@@ -222,6 +229,113 @@ class DashboardUiTest {
         }
     }
 
+    @Test fun changingGlobalPresetAndThemeUpdatesGaugesAcrossProfilesAndOrientations() {
+        val speed = DashboardDefaults.widgetCatalog.first { it.pid == 0x0D }.copy(
+            decimals = 0,
+            canvasWidth = HUD_CANVAS_COLUMNS,
+            canvasHeight = HUD_CANVAS_ROWS,
+            gaugeStyle = GaugeStyle.CUSTOM,
+            colors = ColorConfig(value = 0xFFF04AFF, label = 0xFFFFD139),
+            digitalRing = DigitalRingConfig(digitColor = 0xFF80FF70, titleColor = 0xFFFF7833),
+        )
+        val portraitProfile = DashboardDefaults.newProfile(name = "Road").copy(
+            portrait = DashboardLayout(widgets = listOf(speed.copy(type = DashboardWidgetType.ANALOG, title = "Analog speed"))),
+        )
+        val hudProfile = DashboardDefaults.newProfile(name = "HUD").copy(
+            landscape = DashboardLayout(widgets = listOf(speed.copy(type = DashboardWidgetType.DIGITAL, title = "Digital speed"))),
+        )
+        val theme = mutableStateOf(GraphiteTheme)
+        val appearance = mutableStateOf(GaugeAppearanceConfig(palette = GaugePalette.MOTORSPORT_RED))
+        val readings = listOf(VehicleReading(0x0D, "Speed", 73.0, "km/h"))
+        val preferences = DashboardPreferences(delayedAfterMillis = 60_000L, staleAfterMillis = 120_000L)
+        compose.setContent {
+            NtuTheme(theme.value, reduceMotion = true, gaugeAppearance = appearance.value) {
+                val device = LocalConfiguration.current
+                Column(Modifier.fillMaxSize()) {
+                    listOf(portraitProfile to false, hudProfile to true).forEach { (profile, landscape) ->
+                        val configuration = remember(device, landscape) {
+                            Configuration(device).apply {
+                                orientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+                                screenWidthDp = if (landscape) 640 else 360
+                                screenHeightDp = if (landscape) 360 else 640
+                            }
+                        }
+                        Box(Modifier.weight(1f)) {
+                            CompositionLocalProvider(LocalConfiguration provides configuration) {
+                                DashboardScreen(
+                                    config = profile, readings = readings, readingStats = emptyMap(),
+                                    preferences = preferences.copy(hudMode = landscape, hudMirror = false),
+                                    connectionState = ConnectionState.CONNECTED, dtcCount = null, activeAlerts = emptyList(),
+                                    pageIndex = 0, pageCount = 1, controlsVisible = false, onConnectionAction = {},
+                                    onEdit = {}, onEnterFocus = {}, onExitFocus = {}, onExitHud = {}, onToggleHudMirror = {},
+                                    onToggleControls = {}, onToggleTouchLock = {}, onResetStats = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        fun assertGlobalColors(): Long {
+            val colors = GaugeAppearanceResolver.resolve(appearance.value, theme.value).colors
+            val readouts = compose.onAllNodesWithText("73", useUnmergedTree = true).assertCountEquals(2)
+            repeat(2) { index -> readouts[index].assertTextColor(Color(colors.numericValue)) }
+            for (title in listOf("Analog speed", "Digital speed")) {
+                compose.onNodeWithText(title, useUnmergedTree = true).assertTextColor(Color(colors.label))
+            }
+            return colors.numericValue
+        }
+
+        val red = assertGlobalColors()
+        compose.runOnIdle { appearance.value = appearance.value.copy(palette = GaugePalette.CYAN) }
+        val cyan = assertGlobalColors()
+        compose.runOnIdle { theme.value = DaylightTheme }
+        val daylightCyan = assertGlobalColors()
+        assertTrue(red != cyan)
+        assertTrue(cyan != daylightCyan)
+    }
+
+    @Test fun monochromeGaugesRenderDistinctWarningAndCriticalMarkers() {
+        val speed = DashboardDefaults.widgetCatalog.first { it.pid == 0x0D }.copy(
+            decimals = 0, threshold = WarningThreshold(warningHigh = 100.0, criticalHigh = 140.0),
+        )
+        val value = mutableStateOf(73.0)
+        val appearance = GaugeAppearanceConfig(palette = GaugePalette.MONOCHROME)
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true, gaugeAppearance = appearance) {
+                Column(Modifier.width(180.dp)) {
+                    listOf(DashboardWidgetType.ANALOG, DashboardWidgetType.DIGITAL).forEach { type ->
+                        Box(Modifier.height(168.dp)) {
+                            DrivingDashboardWidget(
+                                config = speed.copy(type = type), reading = VehicleReading(0x0D, "Speed", value.value, "km/h"),
+                                stats = null, freshness = DataFreshness.LIVE, reduceMotion = true,
+                                dtcCount = null, showPeakHold = false, showMinMax = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val warning = compose.onAllNodesWithTag("gauge-warning-indicator", useUnmergedTree = true)
+        val critical = compose.onAllNodesWithTag("gauge-critical-indicator", useUnmergedTree = true)
+        warning.assertCountEquals(0)
+        critical.assertCountEquals(0)
+
+        compose.runOnIdle { value.value = 113.0 }
+        warning.assertCountEquals(2)
+        critical.assertCountEquals(0)
+        repeat(2) { index -> warning[index].assertIsDisplayed() }
+        compose.onAllNodesWithContentDescription(", warning", substring = true, useUnmergedTree = true).assertCountEquals(2)
+
+        compose.runOnIdle { value.value = 147.0 }
+        warning.assertCountEquals(0)
+        critical.assertCountEquals(2)
+        repeat(2) { index -> critical[index].assertIsDisplayed() }
+        compose.onAllNodesWithContentDescription(", critical", substring = true, useUnmergedTree = true).assertCountEquals(2)
+    }
+
     @Test fun bothGaugeStylesUseTheFreshRpmSourceForTheirIntegratedShiftLights() {
         val settings = ShiftLightConfig(true, listOf(3_000.0, 4_000.0, 5_000.0), 6_000.0)
         val dial = DashboardDefaults.widgetCatalog.first { it.pid == 0x0D }.copy(
@@ -309,5 +423,13 @@ class DashboardUiTest {
         }
         compose.onNodeWithText("เลือกเกจ").assertHasClickAction().performClick()
         assertEquals(1, clicks)
+    }
+
+    private fun SemanticsNodeInteraction.assertTextColor(expected: Color) {
+        assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            assertTrue(action(layouts))
+            assertEquals(expected, layouts.single().layoutInput.style.color)
+        }
     }
 }
