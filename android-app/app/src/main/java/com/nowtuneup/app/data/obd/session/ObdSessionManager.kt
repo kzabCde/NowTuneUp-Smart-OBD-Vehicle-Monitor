@@ -21,6 +21,10 @@ import com.nowtuneup.app.domain.model.ObdError
 import com.nowtuneup.app.domain.model.VehicleIdentity
 import com.nowtuneup.app.domain.model.VehicleProfileRecord
 import com.nowtuneup.app.domain.model.VehicleReading
+import com.nowtuneup.app.domain.model.ReadingStats
+import com.nowtuneup.app.feature.live.LiveSessionRepository
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import com.nowtuneup.app.domain.model.TelemetryFreshnessSource
 import com.nowtuneup.app.domain.model.TelemetryFreshness
 import com.nowtuneup.app.domain.model.DashboardPreferences
@@ -52,6 +56,7 @@ class ObdSessionManager @Inject constructor(
     private val elm327: Elm327Client,
     private val logger: DiagnosticLogger,
     private val vehicleProfiles: VehicleProfileRepository,
+    private val liveSessions: LiveSessionRepository,
 ) {
     val connectionState = transport.connectionState
     val initialization = elm327.initialization
@@ -59,10 +64,15 @@ class ObdSessionManager @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _readings = MutableStateFlow(defaultReadings())
     val readings: StateFlow<List<VehicleReading>> = _readings.asStateFlow()
+    private val stats = SourceReadingStats()
+    val readingStats = stats.values
+    fun resetReadingStats() = stats.reset()
     private val _supportedPids = MutableStateFlow<Set<Int>>(emptySet())
     val supportedPids: StateFlow<Set<Int>> = _supportedPids.asStateFlow()
     private val _speedTelemetry = MutableStateFlow<ObdSpeedSample?>(null)
     val speedTelemetry: StateFlow<ObdSpeedSample?> = _speedTelemetry.asStateFlow()
+    private val _speedObservations = MutableSharedFlow<SpeedObservation>(extraBufferCapacity = 64)
+    val speedObservations = _speedObservations.asSharedFlow()
     private val _speedReadiness = MutableStateFlow(SpeedPidReadiness())
     val speedReadiness: StateFlow<SpeedPidReadiness> = _speedReadiness.asStateFlow()
     private val _performanceSampling = MutableStateFlow(false)
@@ -94,6 +104,14 @@ class ObdSessionManager @Inject constructor(
 
     fun setFreshnessPreferences(preferences: DashboardPreferences) {
         freshnessPreferences = preferences
+    }
+
+    init {
+        scope.launch {
+            connectionState.collect { state ->
+                if (state != ConnectionState.CONNECTED) liveSessions.ingest(_readings.value, connected = false)
+            }
+        }
     }
 
     suspend fun connect(): Result<Unit> {
@@ -167,6 +185,7 @@ class ObdSessionManager @Inject constructor(
         _supportedPids.value = emptySet()
         elm327.resetInitializationState()
         transport.disconnect()
+        liveSessions.ingest(_readings.value, connected = false)
         _readings.update { readings -> readings.map { it.copy(value = null, sourceTimeNanos = null, expectedIntervalMillis = null, freshnessSources = emptyList()) } }
         updateSpeedReadiness()
     }
@@ -595,6 +614,7 @@ class ObdSessionManager @Inject constructor(
             latestRpm = null
             latestRpmAtMillis = 0L
         }
+        val previous = _readings.value
         _readings.update { readings ->
             readings.map {
                 if (it.pid == pid || pressureFailure && it.pid == DerivedPids.TURBO_PRESSURE)
@@ -602,15 +622,22 @@ class ObdSessionManager @Inject constructor(
                 else it
             }
         }
+        // Failure markers are actual failed attempts, not replacement numeric observations.
+        val now = System.currentTimeMillis()
+        val nanos = SystemClock.elapsedRealtimeNanos()
+        val failed = previous.filter { it.pid == pid || pressureFailure && it.pid == DerivedPids.TURBO_PRESSURE }
+            .map { it.copy(value = null, updatedAt = now, sourceTimeNanos = nanos, freshnessSources = emptyList()) }
+        liveSessions.ingest(failed, connected = connectionState.value == ConnectionState.CONNECTED)
     }
 
-    private fun publish(
+    private suspend fun publish(
         pid: Int,
         value: Double,
         commandSentAtNanos: Long,
         responseReceivedAtNanos: Long,
         expectedIntervalMillis: Long?,
     ) {
+        if (connectionState.value != ConnectionState.CONNECTED) return
         val now = System.currentTimeMillis()
         val elapsedMillis = responseReceivedAtNanos / 1_000_000L
         if (pid == ENGINE_RPM_PID) {
@@ -681,6 +708,20 @@ class ObdSessionManager @Inject constructor(
             }
         }
 
+        // Source consumers run once for each actual observation, before another command is sent.
+        // The UI may conflate snapshots; recording and min/max must not do so.
+        val published = _readings.value
+        val observations = published.filter { reading ->
+            reading.pid == pid || reading.pid == DerivedPids.TURBO_PRESSURE &&
+                reading != prior.firstOrNull { it.pid == reading.pid }
+        }
+        liveSessions.ingest(observations, connected = true)
+        observations.forEach { reading ->
+            if (TelemetryFreshness.classify(reading, ConnectionState.CONNECTED, now, preferences, responseReceivedAtNanos) == DataFreshness.LIVE) {
+                stats.record(reading)
+            }
+        }
+
         if (pid == VEHICLE_SPEED_PID) {
             val sample = ObdSpeedSample(
                 speedKmh = value,
@@ -693,6 +734,9 @@ class ObdSessionManager @Inject constructor(
             speedWindow.addLast(sample)
             while (speedWindow.size > SPEED_WINDOW_SIZE) speedWindow.removeFirst()
             updateSpeedReadiness()
+            // Bounded, suspending delivery (no DROP_OLDEST/DROP_LATEST); UI latest-value flow is separate.
+            if (_performanceSampling.value) _speedObservations.emit(SpeedObservation(sample,
+                published.firstOrNull { it.pid == ENGINE_RPM_PID }, published.firstOrNull { it.pid == 0x11 }))
         }
     }
 

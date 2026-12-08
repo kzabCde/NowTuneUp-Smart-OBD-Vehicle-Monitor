@@ -26,6 +26,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import com.nowtuneup.app.domain.model.DashboardWidgetConfig
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -84,6 +90,8 @@ fun DashboardScreen(
     onToggleTouchLock: () -> Unit,
     onResetStats: () -> Unit,
     simulated: Boolean = false,
+    readingFlow: StateFlow<List<VehicleReading>>? = null,
+    statsFlow: StateFlow<Map<Int, ReadingStats>>? = null,
 ) {
     val device = LocalConfiguration.current
     val landscape = device.screenWidthDp > device.screenHeightDp
@@ -147,6 +155,8 @@ fun DashboardScreen(
                 layout = layout,
                 readings = readings,
                 readingStats = readingStats,
+                readingFlow = readingFlow,
+                statsFlow = statsFlow,
                 preferences = preferences,
                 connectionState = connectionState,
                 dtcCount = dtcCount,
@@ -180,11 +190,9 @@ private fun CustomHudCanvas(
     dtcCount: Int?,
     onAddFirstGauge: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    readingFlow: StateFlow<List<VehicleReading>>? = null,
+    statsFlow: StateFlow<Map<Int, ReadingStats>>? = null,
 ) {
-    val now = liveReadingTimeMillis(readings, connectionState, preferences)
-    val readingsByPid = remember(readings) { readings.associateBy { it.pid } }
-    val rpm = readingsByPid[StandardPids.ENGINE_RPM]
-    val shiftRpm = displayableReading(rpm, readingFreshness(rpm, connectionState, now, preferences))?.value
     val widgets = remember(layout.widgets) { layout.widgets.sortedWith(compareBy({ it.zIndex }, { it.id })) }
     val background = layout.background?.let { Color(it) } ?: Color.Transparent
     BoxWithConstraints(
@@ -214,14 +222,6 @@ private fun CustomHudCanvas(
             val width = widget.canvasWidth.coerceIn(1, (layout.columns - x).coerceAtLeast(1))
             val height = widget.canvasHeight.coerceIn(1, (layout.rows - y).coerceAtLeast(1))
 
-            val nativeReading = readingsByPid[widget.pid]
-            val displayReading = DisplayReadingAdapter.reading(nativeReading, widget.unit)
-            val displayStats = DisplayReadingAdapter.stats(
-                stats = readingStats[widget.pid],
-                sourceUnit = nativeReading?.unit.orEmpty(),
-                target = widget.unit,
-            )
-
             Box(
                 modifier = Modifier
                     .offset(x = cellWidth * x.toFloat(), y = cellHeight * y.toFloat())
@@ -229,20 +229,60 @@ private fun CustomHudCanvas(
                     .padding(3.dp)
                     .zIndex(widget.zIndex.toFloat()),
             ) {
-                DrivingDashboardWidget(
-                    config = widget,
-                    reading = displayReading,
-                    stats = displayStats,
-                    freshness = readingFreshness(nativeReading, connectionState, now, preferences),
-                    reduceMotion = preferences.reduceMotion || preferences.drivingMode,
-                    dtcCount = dtcCount,
-                    showPeakHold = preferences.showPeakHold,
-                    showMinMax = preferences.showMinMax,
-                    shiftRpm = shiftRpm,
-                )
+                ReactiveDashboardWidget(widget, readings, readingStats, readingFlow, statsFlow,
+                    preferences, connectionState, dtcCount)
             }
         }
     }
+}
+
+@Composable
+private fun ReactiveDashboardWidget(
+    widget: DashboardWidgetConfig,
+    fallbackReadings: List<VehicleReading>,
+    fallbackStats: Map<Int, ReadingStats>,
+    readingFlow: StateFlow<List<VehicleReading>>?,
+    statsFlow: StateFlow<Map<Int, ReadingStats>>?,
+    preferences: DashboardPreferences,
+    connectionState: ConnectionState,
+    dtcCount: Int?,
+) {
+    val nativeReading = if (readingFlow == null) fallbackReadings.firstOrNull { it.pid == widget.pid } else {
+        val selected = remember(readingFlow, widget.pid) {
+            readingFlow.map { values -> values.firstOrNull { it.pid == widget.pid } }.distinctUntilChanged()
+        }
+        val value by selected.collectAsState(initial = readingFlow.value.firstOrNull { it.pid == widget.pid })
+        value
+    }
+    val nativeStats = if (statsFlow == null) fallbackStats[widget.pid] else {
+        val selected = remember(statsFlow, widget.pid) { statsFlow.map { it[widget.pid] }.distinctUntilChanged() }
+        val value by selected.collectAsState(initial = statsFlow.value[widget.pid])
+        value
+    }
+    val rpm = if (widget.shiftLight?.enabled != true) null else if (widget.pid == StandardPids.ENGINE_RPM) nativeReading
+        else if (readingFlow == null) fallbackReadings.firstOrNull { it.pid == StandardPids.ENGINE_RPM }
+        else {
+            val selected = remember(readingFlow) {
+                readingFlow.map { values -> values.firstOrNull { it.pid == StandardPids.ENGINE_RPM } }.distinctUntilChanged()
+            }
+            val value by selected.collectAsState(initial = readingFlow.value.firstOrNull { it.pid == StandardPids.ENGINE_RPM })
+            value
+        }
+    val now = liveReadingTimeMillis(listOfNotNull(nativeReading, rpm), connectionState, preferences)
+    val displayReading = DisplayReadingAdapter.reading(nativeReading, widget.unit)
+    val displayStats = DisplayReadingAdapter.stats(nativeStats, nativeReading?.unit.orEmpty(), widget.unit)
+    val shiftRpm = displayableReading(rpm, readingFreshness(rpm, connectionState, now, preferences))?.value
+    DrivingDashboardWidget(
+        config = widget,
+        reading = displayReading,
+        stats = displayStats,
+        freshness = readingFreshness(nativeReading, connectionState, now, preferences),
+        reduceMotion = preferences.reduceMotion || preferences.drivingMode,
+        dtcCount = dtcCount,
+        showPeakHold = preferences.showPeakHold,
+        showMinMax = preferences.showMinMax,
+        shiftRpm = shiftRpm,
+    )
 }
 
 @Composable

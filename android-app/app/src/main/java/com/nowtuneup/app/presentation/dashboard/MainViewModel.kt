@@ -32,7 +32,6 @@ import com.nowtuneup.app.domain.model.DashboardPreferences
 import com.nowtuneup.app.domain.model.DiagnosticOverview
 import com.nowtuneup.app.domain.model.Dtc
 import com.nowtuneup.app.domain.model.ObdTransportType
-import com.nowtuneup.app.domain.model.ReadingStats
 import com.nowtuneup.app.domain.model.RefreshRate
 import com.nowtuneup.app.domain.model.ThemeConfig
 import com.nowtuneup.app.domain.model.VehicleReading
@@ -100,8 +99,7 @@ class MainViewModel @Inject constructor(
     val diagnosticOverview = _diagnosticOverview.asStateFlow()
     private val _adapterSelfTest = MutableStateFlow<AdapterSelfTestResult?>(null)
     val adapterSelfTest = _adapterSelfTest.asStateFlow()
-    private val _readingStats = MutableStateFlow<Map<Int, ReadingStats>>(emptyMap())
-    val readingStats = _readingStats.asStateFlow()
+    val readingStats = session.readingStats
     private val _activeAlerts = MutableStateFlow<List<DashboardAlert>>(emptyList())
     val activeAlerts = _activeAlerts.asStateFlow()
     private val _alertEvents = MutableSharedFlow<DashboardAlert>(extraBufferCapacity = 8)
@@ -189,12 +187,6 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             combine(dashboards, dashboardPreferences) { _, _ -> Unit }
                 .collect { applyPollingDemand() }
-        }
-        viewModelScope.launch {
-            combine(readings, connection) { values, state -> values to state }.collect { (current, state) ->
-                liveSessions.ingest(current, state == ConnectionState.CONNECTED)
-                updateStats(current)
-            }
         }
         viewModelScope.launch {
             combine(readings, connection, dashboardPreferences, dashboards) { values, state, preferences, _ ->
@@ -547,7 +539,7 @@ class MainViewModel @Inject constructor(
     }
 
     fun resetReadingStats() {
-        _readingStats.value = emptyMap()
+        session.resetReadingStats()
     }
 
     /** Full read-only vehicle health scan: Stored/Pending/Permanent DTC, readiness, freeze frame and VIN. */
@@ -585,23 +577,6 @@ class MainViewModel @Inject constructor(
     fun clearDiagnosticLogs() = logger.clear()
     fun exportDiagnosticLogs(): String = session.diagnosticReport()
     fun exportLastSessionReport(): String = session.lastSessionReport()
-
-    private fun updateStats(current: List<VehicleReading>) {
-        val next = _readingStats.value.toMutableMap()
-        current.forEach { reading ->
-            val value = reading.value ?: return@forEach
-            if (TelemetryFreshness.classify(reading, connection.value, System.currentTimeMillis(),
-                    dashboardPreferences.value, SystemClock.elapsedRealtimeNanos()) != DataFreshness.LIVE) return@forEach
-            val previous = next[reading.pid]
-            next[reading.pid] = ReadingStats(
-                minimum = previous?.minimum?.let { minOf(it, value) } ?: value,
-                maximum = previous?.maximum?.let { maxOf(it, value) } ?: value,
-                peak = null,
-                updatedAt = reading.updatedAt,
-            )
-        }
-        _readingStats.value = next
-    }
 
     private fun evaluateAlerts(current: List<VehicleReading>, now: Long, elapsed: Long) {
         val preferences = dashboardPreferences.value

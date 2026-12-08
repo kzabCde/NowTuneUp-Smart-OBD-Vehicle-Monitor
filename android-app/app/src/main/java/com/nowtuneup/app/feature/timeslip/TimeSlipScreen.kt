@@ -97,7 +97,6 @@ private val simplePresets = listOf(
 fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null, onSessionActiveChange: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
     val view = LocalView.current
-    val readings by viewModel.readings.collectAsState()
     val connection by viewModel.connection.collectAsState()
     val connectionUi by viewModel.connectionUiState.collectAsState()
     val preferences by viewModel.dashboardPreferences.collectAsState()
@@ -125,6 +124,7 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
     var safetyAcknowledged by remember { mutableStateOf(repository.safetyAcknowledged()) }
     var showSafetyDialog by remember { mutableStateOf(false) }
     var lastSavedRecordId by remember { mutableStateOf<String?>(null) }
+    var armedAfterNanos by remember { mutableLongStateOf(0L) }
     var uiClockMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var countdownLabel by remember { mutableStateOf<String?>(null) }
     var countdownJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -142,7 +142,7 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
     }
 
     fun armNow() {
-        val latest = speedSample ?: return
+        val latest = session.speedTelemetry.value ?: return
         val vehicleId = activeVehicle?.id ?: return
         val stillReady = when (selectedPreset.config.mode) {
             PerformanceMode.STANDING_START -> latest.speedKmh <= selectedPreset.config.stationaryThresholdKmh
@@ -151,6 +151,7 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
         val speedReady = readiness.fresh && readiness.hasValue && readiness.supported
         if (!stillReady || connection != ConnectionState.CONNECTED || simulated || !speedReady) return
         session.setPerformanceSampling(true)
+        armedAfterNanos = latest.responseReceivedAtNanos
         snapshot = engine.arm(
             requestedConfig = selectedPreset.config.copy(
                 useSensorFusion = false,
@@ -192,10 +193,12 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
             delay(50L)
         }
     }
-    LaunchedEffect(speedSample?.responseReceivedAtNanos) {
-        val sample = speedSample ?: return@LaunchedEffect
-        if (!snapshot.active) return@LaunchedEffect
-        fun signal(pid: Int) = captureTimeSlipSignal(readings.firstOrNull { it.pid == pid }, sample.responseReceivedAtNanos)
+    // Collect ordered source events, not a recomposition-keyed latest-value snapshot.
+    LaunchedEffect(session, engine) {
+        session.speedObservations.collect { observation ->
+        val sample = observation.sample
+        if (!snapshot.active || sample.responseReceivedAtNanos <= armedAfterNanos ||
+            session.connectionState.value != ConnectionState.CONNECTED) return@collect
         val next = engine.ingestTelemetry(
             TimeSlipTelemetrySample(
                 timeNanos = sample.responseReceivedAtNanos,
@@ -204,8 +207,8 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
                 fusedSpeedKmh = sample.speedKmh,
                 transportLatencyMillis = sample.transportLatencyMillis,
                 source = MeasurementSource.OBD_ONLY,
-                rpmSample = signal(0x0C),
-                throttleSample = signal(0x11),
+                rpmSample = captureTimeSlipSignal(observation.rpm, sample.responseReceivedAtNanos),
+                throttleSample = captureTimeSlipSignal(observation.throttle, sample.responseReceivedAtNanos),
             ),
         )
         snapshot = next
@@ -215,6 +218,7 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
                 history = repository.list()
                 lastSavedRecordId = record.id
             }
+        }
         }
     }
     DisposableEffect(snapshot.active) {

@@ -1,6 +1,7 @@
 package com.nowtuneup.app.feature.live
 
 import com.nowtuneup.app.domain.model.VehicleReading
+import com.nowtuneup.app.domain.model.TelemetryFreshness
 
 /** Invalid events carry no numerical value. Times are from the source monotonic clock. */
 enum class SampleQuality { VALID, INVALID, DISCONNECTED }
@@ -28,15 +29,16 @@ class TelemetryBuffer(val capacity: Int = 20_000, private val rolling: Boolean =
     init { require(capacity > 0) }
     private val samples = ArrayDeque<TelemetrySample>()
     private val latestTime = mutableMapOf<Int, Long>()
+    private val latestReading = mutableMapOf<Int, VehicleReading>()
     private var disconnected = false
     var rejected = 0; private set
     val size get() = samples.size
-    fun clear() { samples.clear(); latestTime.clear(); disconnected = false; rejected = 0 }
+    fun clear() { samples.clear(); latestTime.clear(); latestReading.clear(); disconnected = false; rejected = 0 }
     fun accept(readings: List<VehicleReading>, connected: Boolean, nowNanos: Long,
         nowMillis: Long, recordingId: String): List<TelemetrySample> {
         val accepted = mutableListOf<TelemetrySample>()
         if (!connected) {
-            if (!disconnected) readings.filter { it.pid in latestTime }.forEach { reading ->
+            if (!disconnected) latestReading.values.forEach { reading ->
                 accepted += TelemetrySample(recordingId, nowNanos, nowMillis, reading.pid, reading.name, null, reading.unit, SampleQuality.DISCONNECTED)
                 latestTime[reading.pid] = maxOf(latestTime[reading.pid] ?: 0, nowNanos)
             }
@@ -46,8 +48,11 @@ class TelemetryBuffer(val capacity: Int = 20_000, private val rolling: Boolean =
             readings.forEach { reading ->
                 val time = reading.sourceTimeNanos ?: return@forEach
                 if (time <= (latestTime[reading.pid] ?: 0L)) return@forEach
-                if (time > nowNanos || nowNanos - time > 3_000_000_000L) { rejected++; return@forEach }
+                val maxAgeNanos = if (reading.freshnessSources.isEmpty()) 3_000_000_000L else
+                    TelemetryFreshness.MAX_LEARNED_INTERVAL_MILLIS * 3_000_000L
+                if (time <= 0 || time > nowNanos || nowNanos - time > maxAgeNanos) { rejected++; return@forEach }
                 latestTime[reading.pid] = time
+                latestReading[reading.pid] = reading
                 val valid = reading.supported && reading.value?.isFinite() == true
                 accepted += TelemetrySample(recordingId, time, reading.updatedAt, reading.pid, reading.name,
                     reading.value.takeIf { valid }, reading.unit, if (valid) SampleQuality.VALID else SampleQuality.INVALID)

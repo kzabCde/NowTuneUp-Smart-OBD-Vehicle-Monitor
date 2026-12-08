@@ -557,12 +557,10 @@ private fun DashboardProfilesPager(
     onConnection: () -> Unit,
     onEdit: (DashboardConfig) -> Unit,
 ) {
-    val readings by viewModel.readings.collectAsState()
     val preferences by viewModel.dashboardPreferences.collectAsState()
     val connectionState by viewModel.connection.collectAsState()
     val connectionUi by viewModel.connectionUiState.collectAsState()
     val diagnosticOverview by viewModel.diagnosticOverview.collectAsState()
-    val stats by viewModel.readingStats.collectAsState()
     val alerts by viewModel.activeAlerts.collectAsState()
     val pageIds = remember(pages) { pages.map { it.id } }
     val selectedId = preferences.selectedDashboardId
@@ -598,8 +596,10 @@ private fun DashboardProfilesPager(
             val profile = pages[page]
             DashboardScreen(
                 config = profile,
-                readings = readings,
-                readingStats = stats,
+                readings = emptyList(),
+                readingStats = emptyMap(),
+                readingFlow = viewModel.readings,
+                statsFlow = viewModel.readingStats,
                 preferences = preferences,
                 connectionState = connectionState,
                 dtcCount = diagnosticOverview?.allDtcs?.size,
