@@ -23,8 +23,11 @@ import com.nowtuneup.app.domain.model.VehicleProfileRecord
 import com.nowtuneup.app.domain.model.VehicleReading
 import com.nowtuneup.app.domain.model.ReadingStats
 import com.nowtuneup.app.feature.live.LiveSessionRepository
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import com.nowtuneup.app.feature.timeslip.TimeSlipRunController
+import com.nowtuneup.app.feature.timeslip.TimeSlipConfig
+import com.nowtuneup.app.feature.timeslip.TimeSlipRepository
+import com.nowtuneup.app.feature.timeslip.TimeSlipTelemetrySample
+import com.nowtuneup.app.feature.timeslip.captureTimeSlipSignal
 import com.nowtuneup.app.domain.model.TelemetryFreshnessSource
 import com.nowtuneup.app.domain.model.TelemetryFreshness
 import com.nowtuneup.app.domain.model.DashboardPreferences
@@ -57,6 +60,7 @@ class ObdSessionManager @Inject constructor(
     private val logger: DiagnosticLogger,
     private val vehicleProfiles: VehicleProfileRepository,
     private val liveSessions: LiveSessionRepository,
+    private val timeSlipRepository: TimeSlipRepository,
 ) {
     val connectionState = transport.connectionState
     val initialization = elm327.initialization
@@ -71,8 +75,12 @@ class ObdSessionManager @Inject constructor(
     val supportedPids: StateFlow<Set<Int>> = _supportedPids.asStateFlow()
     private val _speedTelemetry = MutableStateFlow<ObdSpeedSample?>(null)
     val speedTelemetry: StateFlow<ObdSpeedSample?> = _speedTelemetry.asStateFlow()
-    private val _speedObservations = MutableSharedFlow<SpeedObservation>(extraBufferCapacity = 64)
-    val speedObservations = _speedObservations.asSharedFlow()
+    private val timeSlip = TimeSlipRunController { record -> timeSlipRepository.save(record) }
+    val timeSlipSnapshot = timeSlip.snapshot
+    val performanceHistoryRepository = timeSlipRepository
+    private val timeSlipLock = Any()
+    @Volatile private var timeSlipVisible = false
+    @Volatile private var timeSlipForeground = true
     private val _speedReadiness = MutableStateFlow(SpeedPidReadiness())
     val speedReadiness: StateFlow<SpeedPidReadiness> = _speedReadiness.asStateFlow()
     private val _performanceSampling = MutableStateFlow(false)
@@ -90,7 +98,7 @@ class ObdSessionManager @Inject constructor(
     @Volatile private var polling: Job? = null
     private val diagnosticMutex = Mutex()
     @Volatile private var diagnosticsActive = false
-    private var performanceIndex = 0
+    private val performanceSchedule = TimeSlipPollingSchedule()
     private var latestRpm: Double? = null
     private var latestRpmAtMillis: Long = 0L
 
@@ -109,7 +117,24 @@ class ObdSessionManager @Inject constructor(
     init {
         scope.launch {
             connectionState.collect { state ->
-                if (state != ConnectionState.CONNECTED) liveSessions.ingest(_readings.value, connected = false)
+                if (state != ConnectionState.CONNECTED) {
+                    synchronized(timeSlipLock) {
+                        timeSlip.connectionLost()
+                        syncPerformanceMode()
+                        resetPerformanceTelemetry()
+                    }
+                    liveSessions.ingest(_readings.value, connected = false)
+                }
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                if (timeSlipVisible || timeSlipSnapshot.value.active) synchronized(timeSlipLock) {
+                    timeSlip.expire(SystemClock.elapsedRealtimeNanos())
+                    syncPerformanceMode()
+                    updateSpeedReadiness()
+                }
+                delay(200L)
             }
         }
     }
@@ -118,7 +143,11 @@ class ObdSessionManager @Inject constructor(
         pauseAndJoin()
         _supportedPids.value = emptySet()
         updateSupportFlags(emptySet())
-        resetPerformanceTelemetry()
+        synchronized(timeSlipLock) {
+            timeSlip.connectionLost()
+            syncPerformanceMode()
+            resetPerformanceTelemetry()
+        }
         _vehicleIdentity.value = VehicleIdentity()
         turboEstimator.reset()
         _turboQuality.value = TurboDataQuality.STALE
@@ -176,8 +205,11 @@ class ObdSessionManager @Inject constructor(
             vehicleProfiles.saveLastSessionReport(diagnosticReport())
         }
         pauseAndJoin()
-        setPerformanceSampling(false)
-        resetPerformanceTelemetry()
+        synchronized(timeSlipLock) {
+            timeSlip.connectionLost()
+            syncPerformanceMode()
+            resetPerformanceTelemetry()
+        }
         turboEstimator.reset()
         _turboQuality.value = TurboDataQuality.STALE
         latestRpm = null
@@ -205,7 +237,7 @@ class ObdSessionManager @Inject constructor(
         val previous = polling
         val pollablePids = _supportedPids.value.intersect(TELEMETRY_PIDS)
         if (pollablePids.isEmpty()) return
-        var appliedDemand = requestedPids
+        var appliedDemand = standardDemand()
         val standardScheduler = PidPollingScheduler(pollablePids, PhysicalPidDemand.resolve(appliedDemand, pollablePids))
 
         polling = scope.launch {
@@ -220,7 +252,7 @@ class ObdSessionManager @Inject constructor(
 
             try {
                 while (isActive && connectionState.value == ConnectionState.CONNECTED) {
-                    val demand = requestedPids
+                    val demand = standardDemand()
                     if (demand != appliedDemand) {
                         val resolved = PhysicalPidDemand.resolve(demand, pollablePids)
                         if (resolved != activePhysical) {
@@ -235,7 +267,7 @@ class ObdSessionManager @Inject constructor(
                         intervals.reset()
                         performanceMode = performance
                     }
-                    val slot = if (performance) nextPerformanceSlot() else standardScheduler.next()
+                    val slot = if (performance) synchronized(timeSlipLock) { performanceSchedule.next(_supportedPids.value) } else standardScheduler.next()
                     if (slot == null) {
                         delay(120L)
                         continue
@@ -364,30 +396,72 @@ class ObdSessionManager @Inject constructor(
         }
     }
 
-    /** Uses a small, adapter-safe speed/RPM schedule only while the Time Slip screen is active. */
-    fun setPerformanceSampling(enabled: Boolean) {
+    // Idle performance screen requests speed/RPM through normal round-robin; an active run
+    // exclusively owns speed priority. Existing all-supported recording demand is retained.
+    private fun standardDemand(): Set<Int>? {
+        val demand = requestedPids ?: return null
+        return if (timeSlipVisible && timeSlipForeground) demand + setOf(VEHICLE_SPEED_PID, ENGINE_RPM_PID) else demand
+    }
+
+    private fun syncPerformanceMode() {
+        val enabled = timeSlipSnapshot.value.active
         if (_performanceSampling.value == enabled) return
+        performanceSchedule.reset()
         _performanceSampling.value = enabled
-        performanceIndex = 0
         logger.info("TimeSlip", if (enabled) "Speed-priority sampling enabled" else "Demand scheduler restored")
     }
 
-    private fun nextPerformanceSlot(): PollingSlot? {
-        val supported = _supportedPids.value
-        val sequence = buildList {
-            if (VEHICLE_SPEED_PID in supported) add(PollingSlot(VEHICLE_SPEED_PID, PollingGroup.FAST))
-            if (VEHICLE_SPEED_PID in supported) add(PollingSlot(VEHICLE_SPEED_PID, PollingGroup.FAST))
-            if (ENGINE_RPM_PID in supported) add(PollingSlot(ENGINE_RPM_PID, PollingGroup.FAST))
+    fun setTimeSlipVisible(visible: Boolean) = synchronized(timeSlipLock) {
+        timeSlipVisible = visible
+        if (!visible) {
+            timeSlip.cancel()
+            syncPerformanceMode()
         }
-        if (sequence.isEmpty()) return null
-        val slot = sequence[performanceIndex % sequence.size]
-        performanceIndex = (performanceIndex + 1) % sequence.size
-        return slot
     }
+
+    fun setTimeSlipForeground(foreground: Boolean) = synchronized(timeSlipLock) {
+        timeSlipForeground = foreground
+        if (!foreground) {
+            timeSlip.cancel()
+            syncPerformanceMode()
+        }
+    }
+
+    fun armTimeSlip(config: TimeSlipConfig, simulated: Boolean): Boolean = synchronized(timeSlipLock) {
+        if (simulated || !timeSlipVisible || !timeSlipForeground || diagnosticsActive ||
+            connectionState.value != ConnectionState.CONNECTED || !currentSpeedReadiness().ready) return@synchronized false
+        val sample = _speedTelemetry.value ?: return@synchronized false
+        val accepted = timeSlip.arm(config, sample.toTimeSlipTelemetry(), SystemClock.elapsedRealtimeNanos())
+        syncPerformanceMode()
+        accepted
+    }
+
+    fun cancelTimeSlip() = synchronized(timeSlipLock) {
+        timeSlip.cancel()
+        syncPerformanceMode()
+    }
+
+    fun resetTimeSlip() = synchronized(timeSlipLock) {
+        timeSlip.reset()
+        syncPerformanceMode()
+    }
+
+    private fun ObdSpeedSample.toTimeSlipTelemetry(
+        rpm: VehicleReading? = null, throttle: VehicleReading? = null,
+    ) = TimeSlipTelemetrySample(
+        timeNanos = responseReceivedAtNanos,
+        wallClockMillis = wallClockMillis,
+        obdSpeedKmh = speedKmh,
+        fusedSpeedKmh = speedKmh,
+        transportLatencyMillis = transportLatencyMillis,
+        rpmSample = captureTimeSlipSignal(rpm, responseReceivedAtNanos),
+        throttleSample = captureTimeSlipSignal(throttle, responseReceivedAtNanos),
+    )
 
     @Synchronized
     fun pause() {
         // Retain the cancelled job until its transport exchange has unwound.
+        cancelTimeSlip()
         polling?.cancel()
     }
 
@@ -495,8 +569,11 @@ class ObdSessionManager @Inject constructor(
 
     private suspend fun <T> withPollingPaused(block: suspend () -> Result<T>): Result<T> =
         diagnosticMutex.withLock {
+            synchronized(timeSlipLock) {
+                if (timeSlipSnapshot.value.active) return@withLock Result.failure(IllegalStateException("Time Slip is active"))
+                diagnosticsActive = true
+            }
             val shouldResume = connectionState.value == ConnectionState.CONNECTED
-            diagnosticsActive = true
             try {
                 pauseAndJoin()
                 block()
@@ -605,6 +682,11 @@ class ObdSessionManager @Inject constructor(
     }
 
     private fun invalidateFailedReading(pid: Int) {
+        if (pid == VEHICLE_SPEED_PID) synchronized(timeSlipLock) {
+            resetPerformanceTelemetry()
+            timeSlip.interrupt()
+            syncPerformanceMode()
+        }
         val pressureFailure = pid == DerivedPids.MAP || pid == DerivedPids.BAROMETRIC_PRESSURE
         if (pressureFailure) {
             turboEstimator.reset()
@@ -730,17 +812,24 @@ class ObdSessionManager @Inject constructor(
                 wallClockMillis = now,
                 transportLatencyMillis = ((responseReceivedAtNanos - commandSentAtNanos) / 1_000_000L).coerceAtLeast(0L),
             )
-            _speedTelemetry.value = sample
-            speedWindow.addLast(sample)
-            while (speedWindow.size > SPEED_WINDOW_SIZE) speedWindow.removeFirst()
-            updateSpeedReadiness()
-            // Bounded, suspending delivery (no DROP_OLDEST/DROP_LATEST); UI latest-value flow is separate.
-            if (_performanceSampling.value) _speedObservations.emit(SpeedObservation(sample,
-                published.firstOrNull { it.pid == ENGINE_RPM_PID }, published.firstOrNull { it.pid == 0x11 }))
+            synchronized(timeSlipLock) {
+                if (connectionState.value == ConnectionState.CONNECTED) {
+                    _speedTelemetry.value = sample
+                    speedWindow.addLast(sample)
+                    while (speedWindow.size > SPEED_WINDOW_SIZE) speedWindow.removeFirst()
+                    updateSpeedReadiness()
+                    // Direct source-side ingestion; no Compose collector or event backlog.
+                    timeSlip.ingest(sample.toTimeSlipTelemetry(
+                        published.firstOrNull { it.pid == ENGINE_RPM_PID },
+                        published.firstOrNull { it.pid == 0x11 },
+                    ))
+                    syncPerformanceMode()
+                }
+            }
         }
     }
 
-    private fun currentSpeedReadiness(): SpeedPidReadiness {
+    private fun currentSpeedReadiness(): SpeedPidReadiness = synchronized(timeSlipLock) {
         val supported = VEHICLE_SPEED_PID in _supportedPids.value
         val latest = _speedTelemetry.value
         val ageMillis = latest?.let {
@@ -755,7 +844,7 @@ class ObdSessionManager @Inject constructor(
             0.0
         }
         val sampleCount = speedWindow.size
-        val fresh = ageMillis <= SPEED_FRESH_MILLIS
+        val fresh = connectionState.value == ConnectionState.CONNECTED && ageMillis <= SPEED_FRESH_MILLIS
         val ready = supported && latest != null && fresh && sampleCount >= MIN_READY_SAMPLES && rate >= MIN_READY_RATE_HZ
         val reason = when {
             !supported -> "รถไม่รองรับ PID ความเร็ว 010D"
@@ -765,7 +854,7 @@ class ObdSessionManager @Inject constructor(
             rate < MIN_READY_RATE_HZ -> "ข้อมูลยังช้า ${"%.1f".format(rate)} Hz กรุณารอสักครู่"
             else -> "พร้อมทดสอบ • ${"%.1f".format(rate)} Hz"
         }
-        return SpeedPidReadiness(
+        SpeedPidReadiness(
             supported = supported,
             hasValue = latest != null,
             fresh = fresh,
@@ -799,7 +888,7 @@ class ObdSessionManager @Inject constructor(
         private const val SPEED_WINDOW_SIZE = 8
         private const val MIN_READY_SAMPLES = 3
         private const val MIN_READY_RATE_HZ = 0.8
-        private const val SPEED_FRESH_MILLIS = 1_800L
+        private const val SPEED_FRESH_MILLIS = 1_500L
         private const val KOEO_MAX_RPM = 50.0
         private val DEFAULT_CORE_DEMAND = setOf(0x0C, 0x0D, 0x05)
         private val TELEMETRY_PIDS = StandardPids.all.mapTo(mutableSetOf()) { it.pid }

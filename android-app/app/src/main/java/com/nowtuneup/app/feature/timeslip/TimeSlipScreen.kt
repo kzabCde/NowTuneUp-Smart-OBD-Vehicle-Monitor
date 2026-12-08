@@ -108,11 +108,10 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
     }
     val speedSample by session.speedTelemetry.collectAsState()
     val readiness by session.speedReadiness.collectAsState()
-    val repository = remember { TimeSlipRepository(context.applicationContext) }
-    val engine = remember { TimeSlipEngine() }
+    val repository = session.performanceHistoryRepository
     val scope = rememberCoroutineScope()
     var selectedPreset by remember { mutableStateOf(simplePresets.first { it.label == "0–100 km/h" }) }
-    var snapshot by remember { mutableStateOf(engine.snapshot()) }
+    val snapshot by session.timeSlipSnapshot.collectAsState()
     var history by remember { mutableStateOf(repository.list()) }
     var historyQuery by rememberSaveable { mutableStateOf("") }
     var historyMode by remember { mutableStateOf<PerformanceMode?>(null) }
@@ -123,8 +122,6 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     var safetyAcknowledged by remember { mutableStateOf(repository.safetyAcknowledged()) }
     var showSafetyDialog by remember { mutableStateOf(false) }
-    var lastSavedRecordId by remember { mutableStateOf<String?>(null) }
-    var armedAfterNanos by remember { mutableLongStateOf(0L) }
     var uiClockMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var countdownLabel by remember { mutableStateOf<String?>(null) }
     var countdownJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -135,33 +132,18 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
         PerformanceMode.ROLLING_START -> currentSpeed < selectedPreset.config.rollingStartKmh
     }
     val simulated = connectionUi.transportType == com.nowtuneup.app.domain.model.ObdTransportType.MOCK
-    val canArm = !simulated && activeVehicle != null && connection == ConnectionState.CONNECTED && readiness.supported && readiness.hasValue && readiness.fresh && modeReady && countdownLabel == null
+    val canArm = !simulated && activeVehicle != null && connection == ConnectionState.CONNECTED && readiness.ready && modeReady && countdownLabel == null
     val vehicleHistory = remember(history, activeVehicle?.id) {
         val id = activeVehicle?.id
         if (id == null) emptyList() else history.filter { it.vehicleProfileId == id || it.vehicleProfileId.isNullOrBlank() }
     }
 
     fun armNow() {
-        val latest = session.speedTelemetry.value ?: return
         val vehicleId = activeVehicle?.id ?: return
-        val stillReady = when (selectedPreset.config.mode) {
-            PerformanceMode.STANDING_START -> latest.speedKmh <= selectedPreset.config.stationaryThresholdKmh
-            PerformanceMode.ROLLING_START -> latest.speedKmh < selectedPreset.config.rollingStartKmh
-        }
-        val speedReady = readiness.fresh && readiness.hasValue && readiness.supported
-        if (!stillReady || connection != ConnectionState.CONNECTED || simulated || !speedReady) return
-        session.setPerformanceSampling(true)
-        armedAfterNanos = latest.responseReceivedAtNanos
-        snapshot = engine.arm(
-            requestedConfig = selectedPreset.config.copy(
-                useSensorFusion = false,
-                vehicleProfileId = vehicleId,
-            ),
-            currentSpeedKmh = latest.speedKmh,
-            nowNanos = latest.responseReceivedAtNanos,
-            wallClockMillis = latest.wallClockMillis,
-        )
-        showHistory = false
+        if (session.armTimeSlip(selectedPreset.config.copy(
+                useSensorFusion = false, vehicleProfileId = vehicleId,
+            ), simulated)
+        ) showHistory = false
     }
 
     fun beginCountdown() {
@@ -183,9 +165,15 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
         }
     }
 
+    DisposableEffect(session) {
+        session.setTimeSlipVisible(true)
+        onDispose { session.setTimeSlipVisible(false); onSessionActiveChange(false) }
+    }
     LaunchedEffect(connection) {
-        session.setPerformanceSampling(connection == ConnectionState.CONNECTED)
-        if (connection != ConnectionState.CONNECTED && snapshot.active) snapshot = engine.connectionLost()
+        if (connection != ConnectionState.CONNECTED) {
+            countdownJob?.cancel()
+            countdownLabel = null
+        }
     }
     LaunchedEffect(snapshot.active) {
         while (snapshot.active) {
@@ -193,33 +181,8 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
             delay(50L)
         }
     }
-    // Collect ordered source events, not a recomposition-keyed latest-value snapshot.
-    LaunchedEffect(session, engine) {
-        session.speedObservations.collect { observation ->
-        val sample = observation.sample
-        if (!snapshot.active || sample.responseReceivedAtNanos <= armedAfterNanos ||
-            session.connectionState.value != ConnectionState.CONNECTED) return@collect
-        val next = engine.ingestTelemetry(
-            TimeSlipTelemetrySample(
-                timeNanos = sample.responseReceivedAtNanos,
-                wallClockMillis = sample.wallClockMillis,
-                obdSpeedKmh = sample.speedKmh,
-                fusedSpeedKmh = sample.speedKmh,
-                transportLatencyMillis = sample.transportLatencyMillis,
-                source = MeasurementSource.OBD_ONLY,
-                rpmSample = captureTimeSlipSignal(observation.rpm, sample.responseReceivedAtNanos),
-                throttleSample = captureTimeSlipSignal(observation.throttle, sample.responseReceivedAtNanos),
-            ),
-        )
-        snapshot = next
-        next.record?.let { record ->
-            if (record.id != lastSavedRecordId) {
-                repository.save(record)
-                history = repository.list()
-                lastSavedRecordId = record.id
-            }
-        }
-        }
+    LaunchedEffect(snapshot.record?.id) {
+        if (snapshot.record != null) history = repository.list()
     }
     DisposableEffect(snapshot.active) {
         val previous = view.keepScreenOn
@@ -227,7 +190,6 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
         onDispose { view.keepScreenOn = previous }
     }
     LaunchedEffect(snapshot.active, countdownLabel) { onSessionActiveChange(snapshot.active || countdownLabel != null) }
-    DisposableEffect(Unit) { onDispose { session.setPerformanceSampling(false); onSessionActiveChange(false) } }
 
     if (showSafetyDialog) {
         AlertDialog(
@@ -250,7 +212,7 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
 
     BackHandler(enabled = countdownLabel != null || snapshot.active) {
         if (countdownLabel != null) { countdownJob?.cancel(); countdownLabel = null }
-        else snapshot = engine.cancel()
+        else session.cancelTimeSlip()
     }
     countdownLabel?.let { label ->
         CountdownOverlay(label = label, reduceMotion = preferences.reduceMotion,
@@ -265,7 +227,7 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
             speedUpdatedAt = speedSample?.wallClockMillis ?: 0L,
             uiClockMillis = uiClockMillis,
             reduceMotion = preferences.reduceMotion,
-            onCancel = { snapshot = engine.cancel() },
+            onCancel = { session.cancelTimeSlip() },
         )
         return
     }
@@ -356,7 +318,7 @@ fun TimeSlipScreen(viewModel: MainViewModel, onOpenHistory: (() -> Unit)? = null
                                 rowPresets.forEach { preset ->
                                     FilterChip(
                                         selected = selectedPreset.label == preset.label,
-                                        onClick = { selectedPreset = preset; snapshot = engine.reset() },
+                                        onClick = { selectedPreset = preset; session.resetTimeSlip() },
                                         label = { Text(preset.label) },
                                         modifier = Modifier.weight(1f),
                                     )

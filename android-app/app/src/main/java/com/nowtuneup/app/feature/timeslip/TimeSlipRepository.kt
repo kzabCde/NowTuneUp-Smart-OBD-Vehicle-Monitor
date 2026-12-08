@@ -1,15 +1,20 @@
 package com.nowtuneup.app.feature.timeslip
 
 import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 
 /** Minimal local Time Slip history used by the production OBD-only flow. */
-class TimeSlipRepository(context: Context) {
+@Singleton
+class TimeSlipRepository @Inject constructor(@ApplicationContext context: Context) {
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val gson = Gson()
     private val recordListType = object : TypeToken<List<TimeSlipRecord>>() {}.type
 
+    @Synchronized
     fun list(): List<TimeSlipRecord> {
         val json = preferences.getString(KEY_RECORDS, null) ?: return emptyList()
         return runCatching {
@@ -19,6 +24,7 @@ class TimeSlipRepository(context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    @Synchronized
     fun save(record: TimeSlipRecord) {
         if (record.status != TimeSlipStatus.COMPLETED || record.measurementQuality == MeasurementQuality.INVALID) return
         val updated = (list().filterNot { it.id == record.id } + record)
@@ -27,6 +33,7 @@ class TimeSlipRepository(context: Context) {
         preferences.edit().putString(KEY_RECORDS, gson.toJson(updated, recordListType)).apply()
     }
 
+    @Synchronized
     fun delete(recordId: String) {
         val updated = list().filterNot { it.id == recordId }
         preferences.edit().putString(KEY_RECORDS, gson.toJson(updated, recordListType)).apply()

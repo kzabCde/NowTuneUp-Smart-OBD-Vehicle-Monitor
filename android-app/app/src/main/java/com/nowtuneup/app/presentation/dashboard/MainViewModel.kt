@@ -369,12 +369,14 @@ class MainViewModel @Inject constructor(
     fun resume() = session.startPolling()
 
     fun onAppBackgrounded() {
+        session.setTimeSlipForeground(false)
         appBackgrounded = true
         applyPollingDemand()
         if (!dashboardPreferences.value.continuousMonitoring && !liveSessions.recording.value.active) session.pause()
     }
 
     fun onAppForegrounded() {
+        session.setTimeSlipForeground(true)
         appBackgrounded = false
         applyPollingDemand()
         if (connection.value == ConnectionState.CONNECTED) session.startPolling()
