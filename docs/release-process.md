@@ -46,3 +46,7 @@ The v1.19.4 website sync failed at `gh pr create`: GitHub Actions was not permit
 ## v1.19.7 release gate
 
 PR #60 must pass all Android CI, Android UI verification, Code Quality and Web CI at the exact candidate HEAD. Do not merge, tag, trigger publication, or update website metadata before explicit approval. Verify physical USB and Bluetooth Classic, long-duration recording, disconnect/reconnect, storage exhaustion, process interruption, and closed-course Time Slip; see [verification](development/v1.19.7-verification.md). Candidate version 1.19.7 / 36. Website continues serving verified v1.19.6 until signed APK, SHA-256, version and identity checks and web build succeed. If Actions cannot create the website PR, manually open the verified branch against main, validate and merge only with approval; no permission change or direct main push.
+
+## v1.19.8 release gate
+
+PR #62 must pass Android CI, Android UI verification, Web CI and Code Quality on the final candidate head. Release 1.19.8 / 37 through the existing immutable-tag signed workflow after merge. Preserve v1.19.7 website metadata and binary until verified signed v1.19.8 assets are synchronized and website validation passes. If Actions lacks PR creation permission, manually open the verified website branch and merge after validation; no permission changes. Confirm production deployment and download. Hardware checks remain outstanding.
