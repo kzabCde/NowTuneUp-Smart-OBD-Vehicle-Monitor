@@ -99,6 +99,62 @@ class GaugeAppearanceSettingsUiTest {
         compose.runOnIdle { assertEquals(GaugeAppearanceConfig(), saved.value) }
     }
 
+    @Test fun dashboardPickerUsesPresetsAndRgbWithoutSavingUntilConfirmed() {
+        val saved = mutableStateOf(GaugeAppearanceConfig())
+        val commits = mutableListOf<GaugeAppearanceConfig>()
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true) {
+                GaugeAppearanceScreen(saved.value, GraphiteTheme, onCommit = { commits += it; saved.value = it })
+            }
+        }
+        control("dashboard-background-custom").performClick()
+        compose.onNodeWithTag("rgb-preset-4").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(commits.isEmpty()) }
+        compose.onNodeWithTag("rgb-picker-cancel").performClick()
+        compose.runOnIdle { assertEquals(GaugeAppearanceConfig(), saved.value) }
+        control("dashboard-background-custom").performClick()
+        compose.onNodeWithTag("rgb-preset-0").performScrollTo().performClick()
+        setRgb("red", 34f)
+        setRgb("green", 123f)
+        setRgb("blue", 210f)
+        compose.runOnIdle { assertTrue(commits.isEmpty()) }
+        compose.onNodeWithTag("rgb-picker-confirm").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(GaugeAppearanceConfig(dashboardBackground = 0xFF227BD2L)), commits)
+        }
+        control("dashboard-background-custom").performClick()
+        compose.onNodeWithTag("rgb-picker-red-value").performScrollTo().assertTextEquals("34")
+        compose.onNodeWithTag("rgb-picker-green-value").performScrollTo().assertTextEquals("123")
+        compose.onNodeWithTag("rgb-picker-blue-value").performScrollTo().assertTextEquals("210")
+        compose.onNodeWithTag("rgb-picker-cancel").performClick()
+    }
+
+    @Test fun gaugeColorPickerPreservesOtherFieldsAndCanvas() {
+        val base = GaugeAppearanceResolver.resolve(GaugeAppearanceConfig(), GraphiteTheme).colors
+        val initial = GaugeAppearanceConfig(palette = GaugePalette.CUSTOM, customColors = base,
+            dashboardBackground = 0xFF123456L, numberScalePercent = 125)
+        val saved = mutableStateOf(initial)
+        val commits = mutableListOf<GaugeAppearanceConfig>()
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true) {
+                GaugeAppearanceScreen(saved.value, GraphiteTheme, onCommit = { commits += it; saved.value = it })
+            }
+        }
+        control("gauge-appearance-custom").performClick()
+        control("gauge-appearance-custom-numeric_value").performClick()
+        compose.onNodeWithTag("rgb-preset-3").performScrollTo().performClick()
+        compose.onNodeWithTag("rgb-picker-confirm").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(initial.copy(customColors = base.copy(numericValue = 0xFFFFFFFFL))), commits)
+        }
+    }
+
+    private fun setRgb(channel: String, value: Float) {
+        compose.onNodeWithTag("rgb-picker-$channel").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { action -> assertTrue(action(value)) }
+        compose.onNodeWithTag("rgb-picker-$channel-value").performScrollTo().assertTextEquals(value.toInt().toString())
+    }
+
     @Test fun sizeDragUpdatesLocallyAndCommitsOnlyOnRelease() {
         val initial = GaugeAppearanceConfig(
             palette = GaugePalette.AMBER,
