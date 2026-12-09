@@ -6,6 +6,7 @@ import com.nowtuneup.app.data.dashboard.DashboardRepository
 import com.nowtuneup.app.data.dashboard.DashboardStorageIssue
 import com.nowtuneup.app.data.dashboard.dashboardPollingDemand
 import com.nowtuneup.app.data.preferences.DashboardWorkspacePreferences
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -438,8 +439,15 @@ class MainViewModel @Inject constructor(
         settingsRepository.updateDashboardPreferences(change)
     }
 
-    fun setGaugeAppearance(appearance: GaugeAppearanceConfig) =
-        updatePreferences { it.copy(gaugeAppearance = appearance.normalized()) }
+    fun setGaugeAppearance(appearance: GaugeAppearanceConfig) {
+        viewModelScope.launch {
+            try {
+                settingsRepository.saveGaugeAppearance(appearance)
+            } catch (error: IOException) {
+                _error.value = "บันทึกรูปลักษณ์เกจไม่สำเร็จ: ${error.message.orEmpty()}"
+            }
+        }
+    }
 
     /** A mutation's source of truth is persisted state, not the asynchronously emitted UI snapshot. */
     private suspend fun savedWorkspaceForMutation(): com.nowtuneup.app.data.dashboard.DashboardWorkspaceSnapshot {

@@ -98,6 +98,7 @@ import com.nowtuneup.app.ui.connection.ConnectionScreen
 import com.nowtuneup.app.ui.dashboard.DashboardScreen
 import com.nowtuneup.app.ui.dashboard.editor.DashboardEditor
 import com.nowtuneup.app.ui.screens.DiagnosticsScreen
+import com.nowtuneup.app.ui.screens.GaugeAppearanceScreen
 import com.nowtuneup.app.ui.screens.LiveDataScreen
 import com.nowtuneup.app.ui.screens.SettingsScreen
 import com.nowtuneup.app.ui.vehicle.VehicleProfilesScreen
@@ -121,6 +122,7 @@ private enum class AppPage(val title: String) {
     LIVE("ข้อมูลสด"),
     VEHICLES("รถของฉัน"),
     DASHBOARDS("จัดการหน้าปัด"),
+    GAUGE_APPEARANCE("รูปลักษณ์เกจ"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -141,6 +143,9 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
     }
     fun open(page: AppPage) {
         if (performanceActive || editingProfile != null || secondaryPages.lastOrNull() == page.name) return
+        if (page == AppPage.GAUGE_APPEARANCE) {
+            pageState.removeState("${selectedDestination.key}/${page.name}")
+        }
         secondaryPages = ArrayList(secondaryPages + page.name)
     }
     fun closePage() {
@@ -368,6 +373,11 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                                         viewModel.selectDashboard(id)
                                         select(AppDestination.HOME)
                                     })
+                                AppPage.GAUGE_APPEARANCE -> GaugeAppearanceScreen(
+                                    appearance = preferences.gaugeAppearance,
+                                    theme = preferences.theme,
+                                    onCommit = viewModel::setGaugeAppearance,
+                                )
                                 null -> when (destination) {
                                     AppDestination.HOME -> Dashboard(
                                         viewModel = viewModel,
@@ -388,7 +398,11 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                                         onConnection = { open(AppPage.CONNECTION) },
                                         onDiagnostics = { open(AppPage.DIAGNOSTICS) },
                                         onLiveData = { open(AppPage.LIVE) })
-                                    AppDestination.SETTINGS -> SettingsScreen(viewModel, onManageDashboards = { open(AppPage.DASHBOARDS) })
+                                    AppDestination.SETTINGS -> SettingsScreen(
+                                        viewModel,
+                                        onManageDashboards = { open(AppPage.DASHBOARDS) },
+                                        onOpenGaugeAppearance = { open(AppPage.GAUGE_APPEARANCE) },
+                                    )
                                 }
                             }
                         }

@@ -72,7 +72,13 @@ class SettingsRepository @Inject constructor(
 
     /** Read-modify-write inside DataStore's transaction avoids losing unrelated preference updates. */
     suspend fun updateDashboardPreferences(change: (DashboardPreferences) -> DashboardPreferences) = context.dataStore.edit { values ->
-        values[dashboardPreferencesKey] = updateDashboardPreferencesJson(values[dashboardPreferencesKey], change)
+        values[dashboardPreferencesKey] = updateDashboardPreferencesJson(values[dashboardPreferencesKey], change = change)
+    }
+
+    suspend fun saveGaugeAppearance(appearance: GaugeAppearanceConfig) = context.dataStore.edit { values ->
+        values[dashboardPreferencesKey] = updateDashboardPreferencesJson(
+            values[dashboardPreferencesKey], preserveFutureAppearance = false,
+        ) { it.copy(gaugeAppearance = appearance) }
     }
 
     val dashboardWorkspace = context.dataStore.data.map { values ->
@@ -114,6 +120,7 @@ internal fun encodeDashboardPreferences(value: DashboardPreferences): String = g
 
 internal fun updateDashboardPreferencesJson(
     json: String?,
+    preserveFutureAppearance: Boolean = true,
     change: (DashboardPreferences) -> DashboardPreferences,
 ): String {
     val root = parseDashboardPreferences(json)
@@ -123,7 +130,7 @@ internal fun updateDashboardPreferencesJson(
     val storedVersion = storedAppearance?.get(APPEARANCE_SCHEMA_VERSION)?.integerOrNull()
 
     // This build cannot interpret a newer schema. Leave it available for the newer app.
-    if (storedVersion != null && storedVersion > previous.gaugeAppearance.schemaVersion &&
+    if (preserveFutureAppearance && storedVersion != null && storedVersion > previous.gaugeAppearance.schemaVersion &&
         updated.gaugeAppearance.normalized() == previous.gaugeAppearance
     ) {
         val encoded = gson.toJsonTree(updated.normalized()).asJsonObject

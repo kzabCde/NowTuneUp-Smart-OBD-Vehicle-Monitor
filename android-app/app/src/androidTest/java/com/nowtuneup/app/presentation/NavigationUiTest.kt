@@ -57,4 +57,19 @@ class DashboardNavigationUiTest {
         compose.onNodeWithContentDescription("Home").assertIsSelected()
         compose.onNodeWithContentDescription("กลับ").assertDoesNotExist()
     }
+
+    @Test fun gaugeAppearanceIsASettingsPageAndSurvivesActivityRecreation() {
+        compose.onNodeWithContentDescription("Settings").performClick().assertIsSelected()
+        compose.onNodeWithText("การแสดงผล").performClick()
+        compose.onNodeWithText("รูปลักษณ์เกจ").performClick()
+        compose.onNodeWithTag("gauge-appearance-settings").assertIsDisplayed()
+
+        compose.activityRule.scenario.recreate()
+
+        compose.onNodeWithTag("gauge-appearance-settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription("กลับ").performClick()
+        compose.onNodeWithTag("gauge-appearance-settings").assertDoesNotExist()
+        compose.onNodeWithText("รูปลักษณ์เกจ").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Settings").assertIsSelected()
+    }
 }

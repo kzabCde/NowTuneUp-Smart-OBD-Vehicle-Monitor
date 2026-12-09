@@ -3,7 +3,9 @@ package com.nowtuneup.app.data.preferences
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.google.gson.JsonParser
 import com.nowtuneup.app.domain.model.DashboardPreferences
@@ -12,6 +14,7 @@ import com.nowtuneup.app.domain.model.GaugeColorScheme
 import com.nowtuneup.app.domain.model.GaugeNumberFont
 import com.nowtuneup.app.domain.model.GaugeNumberWeight
 import com.nowtuneup.app.domain.model.GaugePalette
+import com.nowtuneup.app.domain.model.ObdTransportType
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,22 +33,12 @@ class DashboardAppearancePersistenceTest {
 
     @Test
     fun appearanceAndSiblingPreferencesSurviveReopeningDataStore() = runTest {
-        val file = File(directory.root, "ntu_settings.preferences_pb")
         val key = stringPreferencesKey("dashboard_preferences")
         val appearance = GaugeAppearanceConfig(
             numberFont = GaugeNumberFont.MOTORSPORT,
             numberScalePercent = 130,
             numberWeight = GaugeNumberWeight.REGULAR,
         )
-        suspend fun <T> useStore(action: suspend (DataStore<Preferences>) -> T): T {
-            val job = Job()
-            val scope = CoroutineScope(Dispatchers.IO + job)
-            return try {
-                action(PreferenceDataStoreFactory.create(scope = scope) { file })
-            } finally {
-                job.cancelAndJoin()
-            }
-        }
 
         useStore { store ->
             store.edit { it[key] = """{"hudBrightnessPercent":65}""" }
@@ -57,6 +50,58 @@ class DashboardAppearancePersistenceTest {
 
         assertEquals(appearance, reopened.gaugeAppearance)
         assertEquals(65, reopened.hudBrightnessPercent)
+    }
+
+    @Test
+    fun resettingAppearancePreservesAppAndDashboardPreferencesAfterReopen() = runTest {
+        val dashboardKey = stringPreferencesKey("dashboard_preferences")
+        val original = DashboardPreferences(
+            selectedDashboardId = "night",
+            hudMode = true,
+            hudMirror = false,
+            hudBrightnessPercent = 65,
+            preferredTransport = ObdTransportType.BLUETOOTH_CLASSIC,
+            lastBluetoothAddress = "02:00:00:00:00:01",
+            autoConnectLastAdapter = true,
+            reconnectIntervalSeconds = 7,
+            gaugeAppearance = GaugeAppearanceConfig(
+                palette = GaugePalette.CUSTOM,
+                customColors = customColors,
+                numberFont = GaugeNumberFont.SEGMENTED,
+                numberScalePercent = 140,
+                numberWeight = GaugeNumberWeight.REGULAR,
+            ),
+        )
+        val saved = useStore { store ->
+            store.edit { values ->
+                values[dashboardKey] = encodeDashboardPreferences(original)
+                values[stringPreferencesKey("dashboard_workspace_order_v1")] = """["night","daily"]"""
+                values[stringPreferencesKey("dashboard_workspace_landing_v1")] = "daily"
+                values[booleanPreferencesKey("imperial")] = true
+                values[booleanPreferencesKey("awake")] = false
+                values[booleanPreferencesKey("reconnect")] = false
+                values[intPreferencesKey("recording_seconds")] = 5
+            }
+        }
+
+        useStore { store ->
+            store.edit { values ->
+                assertEquals(original, decodeDashboardPreferences(values[dashboardKey]))
+                values[dashboardKey] = updateDashboardPreferencesJson(values[dashboardKey], preserveFutureAppearance = false) {
+                    it.copy(gaugeAppearance = GaugeAppearanceConfig())
+                }
+            }
+        }
+        val reopened = useStore { store -> store.data.first() }
+
+        assertEquals(
+            original.copy(gaugeAppearance = GaugeAppearanceConfig()),
+            decodeDashboardPreferences(reopened[dashboardKey]),
+        )
+        assertEquals(
+            saved.asMap().filterKeys { it != dashboardKey },
+            reopened.asMap().filterKeys { it != dashboardKey },
+        )
     }
 
     @Test
@@ -179,6 +224,24 @@ class DashboardAppearancePersistenceTest {
         assertEquals(appearanceIn(json), appearanceIn(updated))
         assertEquals(80, decodeDashboardPreferences(updated).hudBrightnessPercent)
         assertTrue(decodeDashboardPreferences(updated).hudMode)
+
+        val reset = updateDashboardPreferencesJson(updated, preserveFutureAppearance = false) {
+            it.copy(gaugeAppearance = GaugeAppearanceConfig())
+        }
+        val defaults = appearanceIn(encodeDashboardPreferences(DashboardPreferences()))
+        assertEquals(defaults, appearanceIn(reset))
+        assertEquals(decodeDashboardPreferences(updated), decodeDashboardPreferences(reset))
+    }
+
+    private suspend fun <T> useStore(action: suspend (DataStore<Preferences>) -> T): T {
+        val file = File(directory.root, "ntu_settings.preferences_pb")
+        val job = Job()
+        val scope = CoroutineScope(Dispatchers.IO + job)
+        return try {
+            action(PreferenceDataStoreFactory.create(scope = scope) { file })
+        } finally {
+            job.cancelAndJoin()
+        }
     }
 
     private val customColors = GaugeColorScheme(
