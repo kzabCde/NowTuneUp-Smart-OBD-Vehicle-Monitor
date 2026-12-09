@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -337,6 +338,8 @@ private fun ColorSwatch(scheme: GaugeColorScheme) {
     }
 }
 
+private val fontSample = AnnotatedString("128.50")
+
 @Composable
 private fun FontChoices(selection: GaugeNumberFont, weight: GaugeNumberWeight, onSelect: (GaugeNumberFont) -> Unit) {
     Column(Modifier.selectableGroup()) {
@@ -356,8 +359,8 @@ private fun FontChoices(selection: GaugeNumberFont, weight: GaugeNumberWeight, o
                     Text(font.detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text(
-                    "128.50", style = gaugeNumberTextStyle(font, weight, "128.50"),
-                    fontSize = 24.sp, maxLines = 1,
+                    fontSample, style = gaugeNumberTextStyle(font, weight, fontSample.text),
+                    fontSize = 24.sp, maxLines = 1, softWrap = false,
                 )
             }
         }
