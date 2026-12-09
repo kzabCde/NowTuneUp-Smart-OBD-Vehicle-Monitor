@@ -40,6 +40,8 @@ internal fun gaugeShapeSamples(shape: String, locale: Locale): List<String> {
 
 internal data class GaugeTextMetrics(val width: Int, val height: Int)
 
+private const val FIT_STEP_SP = 0.25f
+
 /** Measures a full line with identical typography and shrinks only when its drawing area requires it. */
 internal fun fitGaugeNumberSize(
     preferredSizeSp: Float,
@@ -50,17 +52,21 @@ internal fun fitGaugeNumberSize(
 ): Float {
     if (!preferredSizeSp.isFinite() || preferredSizeSp <= 0f || widthPx <= 0 || heightPx <= 0 || samples.isEmpty()) return 0f
 
-    var size = preferredSizeSp
-    repeat(5) {
-        var width = 0
-        var height = 0
-        samples.forEach { text ->
-            val sizePx = measure(text, size)
-            width = maxOf(width, sizePx.width)
-            height = maxOf(height, sizePx.height)
-        }
-        if (width <= widthPx && height <= heightPx) return size
-        size *= minOf(widthPx.toFloat() / width.coerceAtLeast(1), heightPx.toFloat() / height.coerceAtLeast(1), 0.96f)
+    fun fits(steps: Int): Boolean = samples.all { text ->
+        val measured = measure(text, steps * FIT_STEP_SP)
+        measured.width <= widthPx && measured.height <= heightPx
     }
-    return 0f
+
+    val upperBound = (preferredSizeSp / FIT_STEP_SP).toInt()
+    if (upperBound == 0) return 0f
+    if (fits(upperBound)) return upperBound * FIT_STEP_SP
+
+    // Search the same size grid for each preference so rounding cannot change the fitted cap.
+    var low = 0
+    var high = upperBound - 1
+    while (low < high) {
+        val candidate = low + (high - low + 1) / 2
+        if (fits(candidate)) low = candidate else high = candidate - 1
+    }
+    return low * FIT_STEP_SP
 }

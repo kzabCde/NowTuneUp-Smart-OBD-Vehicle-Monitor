@@ -145,6 +145,23 @@ class GaugeNumberFitTest {
     }
 
     @Test
+    fun increasingGlobalScaleKeepsRoundedReadoutFitNonDecreasing() {
+        val samples = listOf("8", "—")
+        val caps = (90..140 step 5).map { percent -> 22f * percent / 100f }
+        val sizes = caps.map { preferred ->
+            val fitted = fitGaugeNumberSize(preferred, 24, 24, samples, ::proportionalMetrics)
+            assertTrue(fitted <= preferred)
+            assertFits(fitted, 24, 24, samples)
+            fitted
+        }
+
+        val nonDecreasing = sizes.zipWithNext().all { (previous, next) -> next >= previous }
+        assertTrue("Increasing the size caps $caps produced $sizes", nonDecreasing)
+        assertTrue(sizes.first() >= caps.first() - 0.25f)
+        assertEquals(20f, sizes.last(), 0.001f)
+    }
+
+    @Test
     fun fittingUsesTheWidestExpectedShapeAndCanShrinkForAnOutOfRangeReading() {
         val samples = gaugeNumberSamples(-120.0, 120.0, 2, Locale.US)
         val readings = listOf("0.00", "9.00", "88.00", "-12.50", "100.00", "—")
