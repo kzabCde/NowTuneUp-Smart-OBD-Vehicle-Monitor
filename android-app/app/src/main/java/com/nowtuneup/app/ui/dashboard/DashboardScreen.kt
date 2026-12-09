@@ -55,6 +55,8 @@ import com.nowtuneup.app.domain.model.DashboardPreferences
 import com.nowtuneup.app.domain.model.ReadingStats
 import com.nowtuneup.app.domain.model.VehicleReading
 import com.nowtuneup.app.domain.model.displayableReading
+import com.nowtuneup.app.presentation.theme.LocalGaugeAppearance
+import com.nowtuneup.app.presentation.theme.contentColorFor
 import com.nowtuneup.app.ui.adaptive.AdaptiveLayoutResolver
 import com.nowtuneup.app.ui.adaptive.ResolvedDeviceLayout
 import com.nowtuneup.app.ui.dashboard.components.DrivingDashboardWidget
@@ -195,7 +197,7 @@ private fun CustomHudCanvas(
     statsFlow: StateFlow<Map<Int, ReadingStats>>? = null,
 ) {
     val widgets = remember(layout.widgets) { layout.widgets.sortedWith(compareBy({ it.zIndex }, { it.id })) }
-    val background = layout.background?.let { Color(it) } ?: Color.Transparent
+    val background = Color(LocalGaugeAppearance.current.canvasBackground(preferences.hudMode))
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -208,7 +210,7 @@ private fun CustomHudCanvas(
                 if (onAddFirstGauge != null) {
                     FilledTonalButton(onClick = onAddFirstGauge) { Text("เพิ่มเกจแรก") }
                 } else {
-                    Text("หน้าปัดยังไม่มีเกจ", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("หน้าปัดยังไม่มีเกจ", color = contentColorFor(background))
                 }
             }
             return@BoxWithConstraints

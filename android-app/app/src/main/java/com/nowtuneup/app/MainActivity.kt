@@ -413,7 +413,6 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                                         onLiveData = { open(AppPage.LIVE) })
                                     AppDestination.SETTINGS -> SettingsScreen(
                                         viewModel,
-                                        onManageDashboards = { open(AppPage.DASHBOARDS) },
                                         onOpenGaugeAppearance = { open(AppPage.GAUGE_APPEARANCE) },
                                     )
                                 }

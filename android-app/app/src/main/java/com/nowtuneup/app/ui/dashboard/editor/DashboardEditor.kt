@@ -81,11 +81,11 @@ import com.nowtuneup.app.domain.model.HUD_CANVAS_COLUMNS
 import com.nowtuneup.app.domain.model.HUD_CANVAS_ROWS
 import com.nowtuneup.app.domain.model.PrimaryGaugePresentation
 import com.nowtuneup.app.domain.model.ShiftLightConfig
-import com.nowtuneup.app.domain.model.ThemeConfig
 import com.nowtuneup.app.domain.model.VehicleReading
 import com.nowtuneup.app.domain.model.WarningThreshold
 import com.nowtuneup.app.domain.model.primaryGaugePresentation
 import com.nowtuneup.app.domain.model.primaryGaugeTypes
+import com.nowtuneup.app.presentation.theme.LocalGaugeAppearance
 import com.nowtuneup.app.ui.dashboard.components.DashboardWidgetView
 import com.nowtuneup.app.util.UnitConverter
 import kotlin.math.roundToInt
@@ -393,16 +393,10 @@ fun DashboardEditor(
                 }
             }
 
-            item {
-                SheetTitle("พื้นหลังโปรไฟล์")
-                ScrollableChips {
-                    DashboardDefaults.themes.forEach { theme ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { commit(draft.applyDashboardTheme(theme)) },
-                            label = { Text(theme.name) },
-                        )
-                    }
+            if (onOpenGaugeAppearance != null) item {
+                OutlinedButton(onClick = onOpenGaugeAppearance, modifier = Modifier.fillMaxWidth()
+                    .testTag("dashboard-editor-global-appearance")) {
+                    Text("รูปลักษณ์หน้าปัดและเกจ")
                 }
             }
 
@@ -444,7 +438,7 @@ private fun HudCanvasEditor(
     val aspect = if (orientation == EditorOrientation.PORTRAIT) 9f / 16f else 16f / 9f
     Surface(
         modifier = Modifier.fillMaxWidth().aspectRatio(aspect),
-        color = layout.background?.let { Color(it) } ?: Color(0xFF050708),
+        color = Color(LocalGaugeAppearance.current.canvasBackground()),
         shape = MaterialTheme.shapes.large,
         tonalElevation = 0.dp,
     ) {
@@ -1101,11 +1095,6 @@ private fun DashboardConfig.copyOtherLayoutTo(target: EditorOrientation): Dashbo
         ),
     )
 }
-
-private fun DashboardConfig.applyDashboardTheme(theme: ThemeConfig): DashboardConfig = copy(
-    portrait = portrait.copy(background = theme.background),
-    landscape = landscape.copy(background = theme.background),
-)
 
 private fun EditorOrientation.label(): String = when (this) {
     EditorOrientation.PORTRAIT -> "แนวตั้ง"

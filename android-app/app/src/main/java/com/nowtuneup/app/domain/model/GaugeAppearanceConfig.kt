@@ -32,6 +32,8 @@ data class GaugeAppearanceConfig(
     val numberFont: GaugeNumberFont = GaugeNumberFont.TECHNICAL,
     val numberScalePercent: Int = 100,
     val numberWeight: GaugeNumberWeight = GaugeNumberWeight.BOLD,
+    // Null follows app theme. Legacy per-layout backgrounds are retained but not rendered.
+    val dashboardBackground: Long? = null,
 ) {
     fun normalized(): GaugeAppearanceConfig {
         if (schemaVersion != SCHEMA_VERSION) return GaugeAppearanceConfig()
@@ -41,6 +43,7 @@ data class GaugeAppearanceConfig(
             palette = if (palette == GaugePalette.CUSTOM && validColors == null) GaugePalette.GRAPHITE_BLUE else palette,
             customColors = validColors,
             numberScalePercent = (boundedSize + 2) / 5 * 5,
+            dashboardBackground = dashboardBackground?.takeIf { it.isOpaqueArgb() },
         )
     }
 
@@ -54,7 +57,12 @@ data class ResolvedGaugeAppearance(
     val numberFont: GaugeNumberFont,
     val numberScalePercent: Int,
     val numberWeight: GaugeNumberWeight,
-)
+    val dashboardBackground: Long = 0xFF0B0D10,
+) {
+    /** Mirrored projection needs a black canvas; regular dashboards and editor share global color. */
+    fun canvasBackground(hudProjection: Boolean = false): Long =
+        if (hudProjection) 0xFF000000 else dashboardBackground
+}
 
 /** Resolves gauge appearance without consulting a saved widget or a telemetry source. */
 object GaugeAppearanceResolver {
@@ -65,7 +73,8 @@ object GaugeAppearanceResolver {
         } else {
             gaugePresetColors(config.palette, theme)
         }
-        return ResolvedGaugeAppearance(colors, config.numberFont, config.numberScalePercent, config.numberWeight)
+        return ResolvedGaugeAppearance(colors, config.numberFont, config.numberScalePercent, config.numberWeight,
+            config.dashboardBackground ?: theme.background)
     }
 }
 

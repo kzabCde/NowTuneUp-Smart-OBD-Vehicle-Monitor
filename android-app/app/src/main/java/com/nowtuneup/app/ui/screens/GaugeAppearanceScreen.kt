@@ -99,6 +99,8 @@ internal fun GaugeAppearanceScreen(
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     var hexEdits by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var canvasHex by rememberSaveable { mutableStateOf("") }
+    var showCanvasCustom by rememberSaveable { mutableStateOf(false) }
     val commit by rememberUpdatedState(onCommit)
 
     fun submit(next: GaugeAppearanceConfig) {
@@ -141,6 +143,8 @@ internal fun GaugeAppearanceScreen(
         confirmReset = false
         showAdvanced = false
         hexEdits = arrayListOf()
+        canvasHex = ""
+        showCanvasCustom = false
         submit(GaugeAppearanceConfig())
     }
 
@@ -148,7 +152,7 @@ internal fun GaugeAppearanceScreen(
         AlertDialog(
             onDismissRequest = { confirmReset = false },
             title = { Text("รีเซ็ตรูปลักษณ์เกจ?") },
-            text = { Text("ธีมสีที่กำหนดเองจะถูกลบ และเกจทั้งหมดจะกลับไปใช้รูปลักษณ์เริ่มต้น") },
+            text = { Text("สีที่กำหนดเองและพื้นหลังหน้าปัดจะกลับไปใช้รูปลักษณ์เริ่มต้น โดยไม่เปลี่ยนโปรไฟล์หรือขนาดเกจ") },
             confirmButton = {
                 TextButton(::resetAppearance, Modifier.testTag("gauge-appearance-reset-confirm")) { Text("รีเซ็ต") }
             },
@@ -165,11 +169,21 @@ internal fun GaugeAppearanceScreen(
         ) {
             item {
                 NtuScreenHeader(
-                    "Gauge Appearance", "เลือกสีและรูปแบบตัวเลขที่ใช้กับเกจทุกหน้าปัด",
+                    "Gauge Appearance", "ตั้งค่าพื้นหลังหน้าปัด สีเกจ และตัวเลขร่วมกันทุกโปรไฟล์",
                     Modifier.widthIn(max = 680.dp),
                 )
             }
             item { GaugePreviewPanel(preview) }
+            item {
+                DashboardBackgroundPanel(
+                    draft.dashboardBackground, preview.dashboardBackground,
+                    showCanvasCustom, canvasHex,
+                    onSelect = { color -> submit(draft.copy(dashboardBackground = color)); showCanvasCustom = false; canvasHex = "" },
+                    onToggleCustom = { showCanvasCustom = !showCanvasCustom; canvasHex = "#%06X".format(Locale.ROOT, preview.dashboardBackground and 0xFFFFFFL) },
+                    onHexChange = { canvasHex = it.take(7) },
+                    onApplyCustom = { canvasHex.parseHexColor()?.let { submit(draft.copy(dashboardBackground = it)); showCanvasCustom = false } },
+                )
+            }
             item {
                 AppearancePanel("Color Theme") {
                     PaletteChoices(draft.palette, swatches) { palette ->
@@ -243,11 +257,60 @@ internal fun GaugeAppearanceScreen(
             }
             item {
                 OutlinedButton(
-                    onClick = { if (draft.customColors != null) confirmReset = true else resetAppearance() },
+                    onClick = { if (draft.customColors != null || draft.dashboardBackground != null) confirmReset = true else resetAppearance() },
                     modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth().heightIn(min = 48.dp)
                         .testTag("gauge-appearance-reset"),
                 ) { Text("Reset Gauge Appearance") }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DashboardBackgroundPanel(
+    selection: Long?,
+    resolved: Long,
+    customOpen: Boolean,
+    hex: String,
+    onSelect: (Long?) -> Unit,
+    onToggleCustom: () -> Unit,
+    onHexChange: (String) -> Unit,
+    onApplyCustom: () -> Unit,
+) {
+    AppearancePanel("พื้นหลังหน้าปัด · Dashboard Background") {
+        Text("พื้นที่ระหว่างเกจทุกโปรไฟล์ ไม่ใช่พื้นหลังตัวเกจ • HUD Projection ใช้สีดำ",
+            style = MaterialTheme.typography.bodySmall)
+        val choices = listOf(
+            Triple("theme", "ตามธีม", null),
+            Triple("black", "ดำ", 0xFF000000L),
+            Triple("graphite", "Graphite", 0xFF171A20L),
+            Triple("light", "สว่าง", 0xFFF5F6F8L),
+        )
+        FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            choices.forEach { (key, label, color) ->
+                FilterChip(
+                    selected = selection == color,
+                    onClick = { onSelect(color) },
+                    label = { Text(label) },
+                    modifier = Modifier.testTag("dashboard-background-$key"),
+                )
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(24.dp).background(Color(resolved), MaterialTheme.shapes.small))
+            Text("  #%06X".format(Locale.ROOT, resolved and 0xFFFFFFL), Modifier.weight(1f))
+            TextButton(onClick = onToggleCustom, modifier = Modifier.testTag("dashboard-background-custom")) {
+                Text(if (customOpen) "ปิด" else "กำหนดสีเอง")
+            }
+        }
+        if (customOpen) {
+            OutlinedTextField(value = hex, onValueChange = onHexChange,
+                label = { Text("Hex #RRGGBB") }, singleLine = true,
+                isError = hex.parseHexColor() == null,
+                modifier = Modifier.fillMaxWidth().testTag("dashboard-background-hex"))
+            Button(onClick = onApplyCustom, enabled = hex.parseHexColor() != null,
+                modifier = Modifier.testTag("dashboard-background-apply")) { Text("ใช้สีพื้นหลัง") }
         }
     }
 }
@@ -276,7 +339,8 @@ private fun GaugePreviewPanel(appearance: ResolvedGaugeAppearance) {
     AppearancePanel("Live Preview") {
         Text("ค่าตัวอย่างสำหรับดูรูปแบบเกจ", style = MaterialTheme.typography.bodySmall)
         CompositionLocalProvider(LocalGaugeAppearance provides appearance) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
+            BoxWithConstraints(Modifier.fillMaxWidth().background(Color(appearance.canvasBackground())).padding(6.dp)
+                .testTag("gauge-appearance-canvas-preview")) {
                 if (maxWidth >= 234.dp) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GaugePreview(analogPreview, 3200.0, "analog", Modifier.weight(1f))
@@ -460,7 +524,7 @@ private enum class GaugeColorField(
     INACTIVE_SEGMENT("Inactive Segments", GaugeColorScheme::inactiveSegment, { scheme, color -> scheme.copy(inactiveSegment = color) }),
     SCALE("Scale", GaugeColorScheme::scale, { scheme, color -> scheme.copy(scale = color) }),
     LABEL("Labels", GaugeColorScheme::label, { scheme, color -> scheme.copy(label = color) }),
-    BACKGROUND("Background", GaugeColorScheme::background, { scheme, color -> scheme.copy(background = color) }),
+    BACKGROUND("Gauge face / พื้นหลังตัวเกจ", GaugeColorScheme::background, { scheme, color -> scheme.copy(background = color) }),
     BEZEL("Bezel", GaugeColorScheme::bezel, { scheme, color -> scheme.copy(bezel = color) }),
     WARNING("Warning", GaugeColorScheme::warning, { scheme, color -> scheme.copy(warning = color) }),
     CRITICAL("Critical", GaugeColorScheme::critical, { scheme, color -> scheme.copy(critical = color) }),
@@ -484,12 +548,15 @@ private fun List<String>.applyValidColors(saved: GaugeColorScheme): GaugeColorSc
 private val appearanceSaver = listSaver<GaugeAppearanceConfig, Any>(
     save = { appearance ->
         listOf(appearance.palette.name, appearance.numberFont.name, appearance.numberScalePercent, appearance.numberWeight.name) +
-            (appearance.customColors?.hexFields() ?: emptyList())
+            (appearance.customColors?.hexFields() ?: emptyList()) +
+            ("canvas:" + (appearance.dashboardBackground?.toString() ?: "theme"))
     },
     restore = { values ->
-        val customColors = if (values.size > 4) {
+        val canvas = (values.lastOrNull() as? String)?.takeIf { it.startsWith("canvas:") }
+        val fields = if (canvas != null) values.dropLast(1) else values
+        val customColors = if (fields.size > 4) {
             val defaults = GaugeAppearanceResolver.resolve(GaugeAppearanceConfig(), ThemeConfig()).colors
-            values.drop(4).map { it as String }.applyValidColors(defaults)
+            fields.drop(4).map { it as String }.applyValidColors(defaults)
         } else null
         GaugeAppearanceConfig(
             palette = GaugePalette.valueOf(values[0] as String),
@@ -497,6 +564,7 @@ private val appearanceSaver = listSaver<GaugeAppearanceConfig, Any>(
             numberScalePercent = values[2] as Int,
             numberWeight = GaugeNumberWeight.valueOf(values[3] as String),
             customColors = customColors,
-        )
+            dashboardBackground = canvas?.removePrefix("canvas:")?.toLongOrNull(),
+        ).normalized()
     },
 )

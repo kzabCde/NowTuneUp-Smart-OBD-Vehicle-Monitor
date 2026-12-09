@@ -60,7 +60,7 @@ class DashboardNavigationUiTest {
 
     @Test fun gaugeAppearanceIsASettingsPageAndSurvivesActivityRecreation() {
         compose.onNodeWithContentDescription("Settings").performClick().assertIsSelected()
-        compose.onNodeWithText("การแสดงผล").performClick()
+        compose.onNodeWithText("รูปลักษณ์").performClick()
         compose.onNodeWithText("รูปลักษณ์เกจ").performClick()
         compose.onNodeWithTag("gauge-appearance-settings").assertIsDisplayed()
 
