@@ -700,16 +700,14 @@ private fun WidgetPropertiesSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
-            Column(
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(propertiesScroll).padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Widget Properties", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
                 Text(draft.type.presentationLabel(), style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.testTag("gauge-editor-current-type"))
 
                 if (widget.type == DashboardWidgetType.LINE_CHART) {
-                    Text("กราฟสดเดิมยังใช้งานได้ ไม่ถูกลบอัตโนมัติ เลือกรูปแบบเกจใหม่หากต้องการแปลง แล้วกดใช้การตั้งค่าและบันทึก",
+                    Text("กราฟเดิมยังใช้งานได้ เลือกเกจใหม่เพื่อแปลงแล้วบันทึก",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.testTag("legacy-chart-notice"))
                 }
@@ -727,6 +725,13 @@ private fun WidgetPropertiesSheet(
                         }
                     }
                 }
+
+            }
+            HorizontalDivider()
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(propertiesScroll).padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
 
                 if (isGauge) {
                     Text("ตัวอย่างเกจ · ค่าสาธิต", style = MaterialTheme.typography.labelMedium)

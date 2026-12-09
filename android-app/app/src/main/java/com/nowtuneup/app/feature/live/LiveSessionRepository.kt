@@ -81,6 +81,7 @@ private class ActiveCapture(val header: CaptureHeader, val startedNanos: Long) {
     val queue = Channel<List<TelemetrySample>>(RecordingLimits.QUEUE_CHUNKS)
     val pending = ArrayList<TelemetrySample>(RecordingLimits.CHUNK_SAMPLES)
     val metrics = mutableSetOf<Int>()
+    var finalBatch: List<TelemetrySample> = emptyList()
     var accepted = 0
     var stoppedAt = header.startedAtMillis
     var durationMillis = 0L
@@ -141,7 +142,7 @@ class LiveSessionRepository @Inject constructor(
                     if (android.os.SystemClock.elapsedRealtimeNanos() - session.startedNanos >= RecordingLimits.MAX_DURATION_NANOS) {
                         finishCapture(session, "Recording duration limit reached (4 hours)")
                     } else if (!flush(session)) {
-                        finishCapture(session, "Recording writer backlog; unsaved samples discarded", flushPending = false)
+                        finishCapture(session, "Recording writer backlog; stopped to preserve polling", flushPending = false)
                     }
                 }
             }
@@ -167,7 +168,7 @@ class LiveSessionRepository @Inject constructor(
             session.accepted++
             if (sample.quality == SampleQuality.VALID) session.metrics.add(sample.pid)
             if (session.pending.size == RecordingLimits.CHUNK_SAMPLES && !flush(session)) {
-                finishCapture(session, "Recording writer backlog; unsaved samples discarded", flushPending = false)
+                finishCapture(session, "Recording writer backlog; stopped to preserve polling", flushPending = false)
                 return
             }
         }
@@ -187,7 +188,10 @@ class LiveSessionRepository @Inject constructor(
         nowMillis: Long = System.currentTimeMillis()) {
         if (capture !== session || !_recording.value.active) return
         val flushed = flushPending && flush(session)
-        session.reason = if (flushed || session.pending.isEmpty()) reason else "$reason; pending samples not saved"
+        // A full queue must not drop the final bounded batch during normal stop.
+        // Publication of finalBatch precedes close; only the IO consumer reads it after drain.
+        if (!flushed && !session.cancelled) session.finalBatch = session.pending.toList()
+        session.reason = reason
         session.pending.clear()
         session.stoppedAt = nowMillis
         session.durationMillis = ((android.os.SystemClock.elapsedRealtimeNanos() - session.startedNanos) / 1_000_000).coerceAtLeast(0L)
@@ -231,6 +235,10 @@ class LiveSessionRepository @Inject constructor(
                 synchronized(storageLock) { chunks.append(id, index, batch) }
                 index++
             }
+            if (!session.cancelled && session.finalBatch.isNotEmpty()) {
+                synchronized(storageLock) { chunks.append(id, index, session.finalBatch) }
+                index++
+            }
         } catch (error: Exception) {
             failure = error.message ?: "Recording write failed"
             synchronized(this) { finishCapture(session, failure, flushPending = false) }
@@ -250,6 +258,7 @@ class LiveSessionRepository @Inject constructor(
                 } else {
                     chunks.delete(id)
                     if (failure != null) _storageError.value = failure
+                    else if (!session.cancelled && session.accepted > 0) _storageError.value = "No recording samples were committed: ${session.reason}"
                 }
             }
         } catch (error: Exception) {

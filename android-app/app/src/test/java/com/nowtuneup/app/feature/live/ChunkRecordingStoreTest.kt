@@ -56,6 +56,35 @@ class ChunkRecordingStoreTest {
         assertTrue(store.headers().isEmpty())
     }
 
+    @Test fun actualChunkFilesCrossOldLimitAndRetainFullCsvAndLastPage() {
+        val store = ChunkRecordingStore(folder.newFolder())
+        val count = 20_001
+        store.begin(CaptureHeader(id, 0, "USB"))
+        (0 until count).chunked(RecordingLimits.CHUNK_SAMPLES).forEachIndexed { index, values ->
+            store.append(id, index, values.map(::sample))
+        }
+        store.finish(id, manifest(count))
+        assertEquals(count, store.page(id, 0)?.totalSamples)
+        assertEquals(0.0, store.page(id, 0)?.samples?.first()?.value)
+        assertEquals(listOf(20_000.0), store.page(id, 10)?.samples?.map { it.value })
+        assertEquals(20_000, store.preview(id)?.samples?.size)
+        val csv = StringWriter()
+        assertTrue(store.export(id, csv))
+        assertEquals(count + 1, csv.toString().trim().lines().size)
+    }
+
+    @Test fun missingCommittedChunkFailsClosed() {
+        val root = folder.newFolder()
+        val store = ChunkRecordingStore(root)
+        store.begin(CaptureHeader(id, 0, "USB"))
+        store.append(id, 0, listOf(sample(1)))
+        store.append(id, 1, listOf(sample(2)))
+        store.finish(id, manifest(2))
+        assertTrue(java.io.File(root, "$id.chunks/00000000.json").delete())
+        assertTrue(runCatching { store.page(id, 0) }.isFailure)
+        assertTrue(runCatching { store.export(id, StringWriter()) }.isFailure)
+    }
+
     @Test fun captureFilterCanAcceptMoreThanOldLimitWithoutRetainingRawSamples() {
         val filter = TelemetryBuffer(retainSamples = false)
         repeat(21_000) { index ->
