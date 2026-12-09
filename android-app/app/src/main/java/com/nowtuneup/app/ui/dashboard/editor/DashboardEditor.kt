@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -71,24 +72,22 @@ import com.nowtuneup.app.data.dashboard.DashboardDefaults
 import com.nowtuneup.app.data.dashboard.removeWidget
 import com.nowtuneup.app.data.dashboard.moveWidget
 import com.nowtuneup.app.data.dashboard.resizeWidget
-import com.nowtuneup.app.domain.model.ColorConfig
 import com.nowtuneup.app.domain.model.DashboardConfig
 import com.nowtuneup.app.domain.model.DashboardLayout
 import com.nowtuneup.app.domain.model.DashboardWidgetConfig
 import com.nowtuneup.app.domain.model.DashboardWidgetType
 import com.nowtuneup.app.domain.model.DisplayUnit
-import com.nowtuneup.app.domain.model.GaugeStyle
 import com.nowtuneup.app.domain.model.HUD_CANVAS_COLUMNS
 import com.nowtuneup.app.domain.model.HUD_CANVAS_ROWS
+import com.nowtuneup.app.domain.model.PrimaryGaugePresentation
 import com.nowtuneup.app.domain.model.ShiftLightConfig
 import com.nowtuneup.app.domain.model.ThemeConfig
 import com.nowtuneup.app.domain.model.VehicleReading
 import com.nowtuneup.app.domain.model.WarningThreshold
-import com.nowtuneup.app.domain.model.primaryGaugeTypes
 import com.nowtuneup.app.domain.model.primaryGaugePresentation
-import com.nowtuneup.app.domain.model.premiumGaugePreset
-import com.nowtuneup.app.domain.model.userVisibleGaugeStyles
+import com.nowtuneup.app.domain.model.primaryGaugeTypes
 import com.nowtuneup.app.ui.dashboard.components.DashboardWidgetView
+import com.nowtuneup.app.util.UnitConverter
 import kotlin.math.roundToInt
 
 private enum class EditorOrientation { PORTRAIT, LANDSCAPE }
@@ -100,8 +99,10 @@ fun DashboardEditor(
     drivingMode: Boolean,
     onSave: (DashboardConfig) -> Unit,
     onCancel: () -> Unit,
+    appearanceOpen: Boolean = false,
+    onOpenGaugeAppearance: (() -> Unit)? = null,
 ) {
-    BackHandler(onBack = onCancel)
+    BackHandler(enabled = !appearanceOpen, onBack = onCancel)
     val context = LocalContext.current
     var draft by remember(config) { mutableStateOf(config.copy(isDefault = false)) }
     var orientation by remember { mutableStateOf(EditorOrientation.PORTRAIT) }
@@ -113,6 +114,7 @@ fun DashboardEditor(
     var transferMessage by remember { mutableStateOf<String?>(null) }
     var undoStack by remember(config) { mutableStateOf(emptyList<DashboardConfig>()) }
     var redoStack by remember(config) { mutableStateOf(emptyList<DashboardConfig>()) }
+    val canvasScroll = rememberLazyListState()
 
     fun commit(next: DashboardConfig) {
         if (next == draft) return
@@ -144,12 +146,12 @@ fun DashboardEditor(
 
     val activeLayout = draft.layout(orientation)
 
-    if (clearCanvas) AlertDialog(
+    if (clearCanvas && !appearanceOpen) AlertDialog(
         onDismissRequest = { clearCanvas = false }, title = { Text("ล้าง Widget ในหน้านี้?") },
         text = { Text("ลบเฉพาะ Widget ในแนวที่เลือก ข้อมูลรถและประวัติยังอยู่ และย้อนกลับได้ก่อนบันทึก") },
         confirmButton = { TextButton(onClick = { commit(draft.withLayout(orientation, activeLayout.copy(widgets = emptyList()))); selectedWidgetId = null; clearCanvas = false }) { Text("ล้าง Widget") } },
         dismissButton = { TextButton(onClick = { clearCanvas = false }) { Text("ยกเลิก") } })
-    pendingPreset?.let { preset -> AlertDialog(
+    if (!appearanceOpen) pendingPreset?.let { preset -> AlertDialog(
         onDismissRequest = { pendingPreset = null }, title = { Text("รีเซ็ตเป็น ${preset.name}?") },
         text = { Text("แทนเลย์เอาต์ทั้งสองแนว ชื่อและรหัสหน้าปัดเดิมยังอยู่ และย้อนกลับได้ก่อนบันทึก") },
         confirmButton = { TextButton(onClick = { commit(preset.copy(id = draft.id, name = draft.name, isDefault = false)); selectedWidgetId = null; pendingPreset = null }) { Text("ใช้แม่แบบ") } },
@@ -189,7 +191,7 @@ fun DashboardEditor(
         }
     }
 
-    if (drivingMode) {
+    if (drivingMode && !appearanceOpen) {
         AlertDialog(
             onDismissRequest = onCancel,
             confirmButton = { TextButton(onClick = onCancel) { Text("ตกลง") } },
@@ -199,7 +201,7 @@ fun DashboardEditor(
         return
     }
 
-    if (showLibrary) {
+    if (showLibrary && !appearanceOpen) {
         WidgetLibrarySheet(
             onDismiss = { showLibrary = false },
             onAdd = { source, type ->
@@ -217,6 +219,8 @@ fun DashboardEditor(
                 WidgetPropertiesSheet(
                     widget = widget,
                     layout = activeLayout,
+                    visible = !appearanceOpen,
+                    onOpenGaugeAppearance = onOpenGaugeAppearance,
                     onDismiss = { propertiesWidgetId = null },
                     onApply = { changed ->
                         commit(draft.updateWidget(orientation, changed))
@@ -245,6 +249,8 @@ fun DashboardEditor(
             }
         }
     }
+
+    if (appearanceOpen) return
 
     transferMessage?.let { message ->
         AlertDialog(
@@ -284,6 +290,7 @@ fun DashboardEditor(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.padding(padding).fillMaxSize().testTag("hud-editor-list"),
+            state = canvasScroll,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -635,6 +642,8 @@ private fun WidgetLibrarySheet(
 private fun WidgetPropertiesSheet(
     widget: DashboardWidgetConfig,
     layout: DashboardLayout,
+    visible: Boolean,
+    onOpenGaugeAppearance: (() -> Unit)?,
     onDismiss: () -> Unit,
     onApply: (DashboardWidgetConfig) -> Unit,
     onDelete: () -> Unit,
@@ -653,7 +662,12 @@ private fun WidgetPropertiesSheet(
     var shiftStages by remember(widget) { mutableStateOf(savedShiftLight.thresholdsRpm.joinToString(", ")) }
     var shiftRedline by remember(widget) { mutableStateOf(savedShiftLight.redlineRpm?.toString().orEmpty()) }
     var shiftIntensity by remember(widget) { mutableStateOf(savedShiftLight.intensity) }
-    val isGauge = draft.type.primaryGaugePresentation() != null
+    val propertiesScroll = rememberScrollState()
+    // Keep the draft and raw input strings in composition while the appearance page is visible.
+    if (!visible) return
+
+    val presentation = draft.type.primaryGaugePresentation()
+    val isGauge = presentation != null
     val rawStages = if (shiftStages.isBlank()) emptyList() else shiftStages.split(",")
     val stages = rawStages.mapNotNull { it.trim().toDoubleOrNull() }
     val shiftLight = ShiftLightConfig(shiftEnabled, stages, shiftRedline.toDoubleOrNull(), shiftIntensity)
@@ -691,18 +705,22 @@ private fun WidgetPropertiesSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
             Column(
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(propertiesScroll).padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("Widget Properties", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
 
-                if (draft.pid >= 0) ScrollableChips {
-                    (primaryGaugeTypes + DashboardWidgetType.LINE_CHART).forEach { candidate ->
-                        FilterChip(
-                            selected = draft.type == candidate || (candidate in primaryGaugeTypes && draft.type.primaryGaugePresentation() == candidate.primaryGaugePresentation()),
-                            onClick = { draft = draft.copy(type = candidate) },
-                            label = { Text(candidate.label()) },
-                        )
+                if (draft.pid >= 0) {
+                    SheetTitle("รูปแบบเกจ")
+                    ScrollableChips {
+                        (primaryGaugeTypes + DashboardWidgetType.LINE_CHART).forEach { candidate ->
+                            val shownType = candidate in primaryGaugeTypes && presentation == candidate.primaryGaugePresentation()
+                            FilterChip(
+                                selected = draft.type == candidate || shownType,
+                                onClick = { draft = draft.copy(type = candidate) },
+                                label = { Text(candidate.label()) },
+                            )
+                        }
                     }
                 }
 
@@ -718,53 +736,17 @@ private fun WidgetPropertiesSheet(
                             shiftRpm = sampleRpm,
                         )
                     }
-                    SheetTitle("สไตล์เกจ")
-                    ScrollableChips {
-                        userVisibleGaugeStyles.filter { it != GaugeStyle.CUSTOM || widget.gaugeStyle == GaugeStyle.CUSTOM }.forEach { style ->
-                            FilterChip(
-                                selected = draft.gaugeStyle == style,
-                                onClick = { draft = draft.changeGaugeStyle(style, widget) },
-                                label = { Text(style.label()) },
-                            )
-                        }
+                    SectionTitle("Gauge Appearance", "เกจนี้ใช้รูปลักษณ์ที่กำหนดไว้สำหรับเกจทุกตัว")
+                    if (onOpenGaugeAppearance != null) {
+                        OutlinedButton(
+                            onClick = onOpenGaugeAppearance,
+                            modifier = Modifier.fillMaxWidth().testTag("gauge-editor-appearance"),
+                        ) { Text("จัดการสี ฟอนต์ และขนาดตัวเลข") }
                     }
-                    HorizontalDivider()
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            SheetTitle("Shift Light")
-                            Text("แสดงไฟบนเกจนี้ตามรอบเครื่อง (RPM) ที่ตั้งไว้", style = MaterialTheme.typography.bodySmall)
-                        }
-                        Switch(
-                            checked = shiftEnabled,
-                            onCheckedChange = { shiftEnabled = it },
-                            modifier = Modifier.testTag("gauge-shift-light-toggle").semantics { contentDescription = "Shift Light" },
-                        )
-                    }
-                    if (shiftEnabled) {
-                        OutlinedTextField(
-                            value = shiftStages,
-                            onValueChange = { shiftStages = it },
-                            label = { Text("ลำดับรอบ (RPM)") },
-                            supportingText = { Text("ใส่ได้สูงสุด 12 ค่า เรียงจากต่ำไปสูง คั่นด้วยจุลภาค เช่น 4500,5000,5500") },
-                            isError = !validShiftLight,
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("gauge-shift-light-stages"),
-                        )
-                        NumberField(
-                            "รอบไฟแดง (RPM) · ไม่บังคับ",
-                            shiftRedline,
-                            supportingText = "ถ้าระบุ ให้ใช้ค่าเท่ากับหรือสูงกว่ารอบขั้นสุดท้าย",
-                        ) { shiftRedline = it }
-                        Text("ความสว่าง Shift Light ${(shiftIntensity * 100).roundToInt()}%")
-                        Slider(value = shiftIntensity, onValueChange = { shiftIntensity = it })
-                    }
-                    HorizontalDivider()
                 }
 
+                HorizontalDivider()
+                SheetTitle("เซ็นเซอร์")
                 OutlinedTextField(
                     value = draft.title,
                     onValueChange = { draft = draft.copy(title = it.take(40)) },
@@ -794,6 +776,34 @@ private fun WidgetPropertiesSheet(
                         }
                     }
                 }
+
+                ScrollableChips {
+                    UnitConverter.compatibleUnits(draft.unit).forEach { unit ->
+                        FilterChip(
+                            selected = draft.unit == unit,
+                            onClick = {
+                                val from = draft.unit
+                                fun converted(text: String) =
+                                    text.toDoubleOrNull()?.let { UnitConverter.convert(it, from, unit).toString() }.orEmpty()
+                                scaleMin = converted(scaleMin)
+                                scaleMax = converted(scaleMax)
+                                warningLow = converted(warningLow)
+                                warningHigh = converted(warningHigh)
+                                criticalLow = converted(criticalLow)
+                                criticalHigh = converted(criticalHigh)
+                                draft = draft.copy(unit = unit)
+                            },
+                            label = { Text(unit.label().ifBlank { "ไม่มี" }) },
+                        )
+                    }
+                }
+                Text("ทศนิยม ${draft.decimals}")
+                Slider(
+                    value = draft.decimals.toFloat(),
+                    onValueChange = { draft = draft.copy(decimals = it.roundToInt().coerceIn(0, 3)) },
+                    valueRange = 0f..3f,
+                    steps = 2,
+                )
 
                 SheetTitle("ขนาดและตำแหน่ง")
                 Text("ตำแหน่ง X ${draft.canvasX} · Y ${draft.canvasY}")
@@ -852,46 +862,72 @@ private fun WidgetPropertiesSheet(
                     ) { Text("นำมาหน้า") }
                 }
 
-                SheetTitle("หน่วยและตัวเลข")
-                ScrollableChips {
-                    com.nowtuneup.app.util.UnitConverter.compatibleUnits(draft.unit).forEach { unit ->
-                        FilterChip(
-                            selected = draft.unit == unit,
-                            onClick = {
-                                val from = draft.unit
-                                fun converted(text: String) = text.toDoubleOrNull()?.let { com.nowtuneup.app.util.UnitConverter.convert(it, from, unit).toString() }.orEmpty()
-                                scaleMin = converted(scaleMin); scaleMax = converted(scaleMax)
-                                warningLow = converted(warningLow); warningHigh = converted(warningHigh)
-                                criticalLow = converted(criticalLow); criticalHigh = converted(criticalHigh)
-                                draft = draft.copy(unit = unit)
-                            },
-                            label = { Text(unit.label().ifBlank { "ไม่มี" }) },
-                        )
-                    }
-                }
-                Text("ทศนิยม ${draft.decimals}")
-                Slider(
-                    value = draft.decimals.toFloat(),
-                    onValueChange = { draft = draft.copy(decimals = it.roundToInt().coerceIn(0, 3)) },
-                    valueRange = 0f..3f,
-                    steps = 2,
-                )
-                Text("ขนาดตัวเลข ${draft.valueSize}")
-                Slider(
-                    value = draft.valueSize.toFloat(),
-                    onValueChange = { draft = draft.copy(valueSize = it.roundToInt().coerceIn(16, 96)) },
-                    valueRange = 16f..96f,
-                )
-
                 SheetTitle("ช่วงสเกล")
                 NumberField("ค่าต่ำสุด (ว่าง = Auto)", scaleMin) { scaleMin = it }
                 NumberField("ค่าสูงสุด (ว่าง = Auto)", scaleMax) { scaleMax = it }
+                if (presentation == PrimaryGaugePresentation.DIGITAL) {
+                    val ring = draft.digitalRing
+                    if (ring == null) {
+                        Text("จำนวนแถบ · อัตโนมัติ", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        FilterChip(
+                            selected = ring.showScaleLabels,
+                            onClick = { draft = draft.copy(digitalRing = ring.copy(showScaleLabels = !ring.showScaleLabels)) },
+                            label = { Text("แสดงตัวเลขสเกล") },
+                            modifier = Modifier.testTag("gauge-editor-show-scale"),
+                        )
+                        Text("จำนวนแถบ ${ring.segmentCount}")
+                        Slider(
+                            value = ring.segmentCount.toFloat(),
+                            onValueChange = { draft = draft.copy(digitalRing = ring.copy(segmentCount = it.roundToInt().coerceIn(12, 72))) },
+                            valueRange = 12f..72f,
+                            steps = 59,
+                            modifier = Modifier.testTag("gauge-editor-segment-count"),
+                        )
+                    }
+                }
 
-                SheetTitle("ช่วงเตือน")
+                SheetTitle("การเตือน")
                 NumberField("Warning ต่ำกว่า", warningLow) { warningLow = it }
                 NumberField("Warning สูงกว่า", warningHigh) { warningHigh = it }
                 NumberField("Critical ต่ำกว่า", criticalLow) { criticalLow = it }
                 NumberField("Critical สูงกว่า", criticalHigh) { criticalHigh = it }
+
+                if (isGauge) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            SheetTitle("Shift Light")
+                            Text("แสดงไฟบนเกจนี้ตามรอบเครื่อง (RPM) ที่ตั้งไว้", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(
+                            checked = shiftEnabled,
+                            onCheckedChange = { shiftEnabled = it },
+                            modifier = Modifier.testTag("gauge-shift-light-toggle").semantics { contentDescription = "Shift Light" },
+                        )
+                    }
+                    if (shiftEnabled) {
+                        OutlinedTextField(
+                            value = shiftStages,
+                            onValueChange = { shiftStages = it },
+                            label = { Text("ลำดับรอบ (RPM)") },
+                            supportingText = { Text("ใส่ได้สูงสุด 12 ค่า เรียงจากต่ำไปสูง คั่นด้วยจุลภาค เช่น 4500,5000,5500") },
+                            isError = !validShiftLight,
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("gauge-shift-light-stages"),
+                        )
+                        NumberField(
+                            "รอบไฟแดง (RPM) · ไม่บังคับ",
+                            shiftRedline,
+                            supportingText = "ถ้าระบุ ให้ใช้ค่าเท่ากับหรือสูงกว่ารอบขั้นสุดท้าย",
+                        ) { shiftRedline = it }
+                        Text("ความสว่าง Shift Light ${(shiftIntensity * 100).roundToInt()}%")
+                        Slider(value = shiftIntensity, onValueChange = { shiftIntensity = it })
+                    }
+                }
 
                 OutlinedButton(onClick = onDuplicate, enabled = layout.widgets.size < 64, modifier = Modifier.fillMaxWidth()) { Text("ทำสำเนา Widget") }
                 OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) { Text("ลบ Widget") }
@@ -1029,30 +1065,6 @@ private fun previewReading(widget: DashboardWidgetConfig, sampleRpm: Double?): V
     )
 }
 
-private fun DashboardWidgetConfig.changeGaugeStyle(style: GaugeStyle, original: DashboardWidgetConfig): DashboardWidgetConfig {
-    if (style == gaugeStyle) return this
-    if (style == GaugeStyle.CUSTOM) return copy(gaugeStyle = style, colors = original.colors, bezelFinish = original.bezelFinish)
-    val preset = premiumGaugePreset(style)
-    return copy(
-        gaugeStyle = style,
-        bezelFinish = preset.bezelFinish,
-        colors = ColorConfig(
-            value = preset.value,
-            label = preset.label,
-            background = preset.face,
-            border = preset.bezel,
-            warning = preset.warning,
-            critical = preset.critical,
-            face = preset.face,
-            bezel = preset.bezel,
-            tick = preset.tick,
-            needle = preset.needle,
-            needleHighlight = preset.needleHighlight,
-            glow = preset.glow,
-        ),
-    )
-}
-
 private fun DashboardConfig.layout(orientation: EditorOrientation): DashboardLayout =
     if (orientation == EditorOrientation.PORTRAIT) portrait else landscape
 
@@ -1109,16 +1121,6 @@ private fun DashboardWidgetType.label(): String = when (this) {
     DashboardWidgetType.PROGRESS -> "แถบค่า"
     DashboardWidgetType.LINE_CHART -> "กราฟสด"
     DashboardWidgetType.DTC_CARD -> "DTC Status"
-}
-
-private fun GaugeStyle.label(): String = when (this) {
-    GaugeStyle.CLASSIC_METAL -> "โลหะ"
-    GaugeStyle.SPORT_RED -> "สปอร์ตแดง"
-    GaugeStyle.NEO_CYAN -> "ไซแอน"
-    GaugeStyle.RACING_AMBER -> "แอมเบอร์"
-    GaugeStyle.OEM_BLUE -> "น้ำเงิน"
-    GaugeStyle.HUD_GREEN -> "เขียว HUD"
-    GaugeStyle.CUSTOM -> "สีที่บันทึกไว้"
 }
 
 private fun DisplayUnit.label(): String = when (this) {

@@ -135,6 +135,9 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
     val pageState = rememberSaveableStateHolder()
     var performanceActive by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<DashboardConfig?>(null) }
+    var editorAppearanceOpen by remember { mutableStateOf(false) }
+    val appearanceFromEditor = editingProfile != null && editorAppearanceOpen
+    val visiblePage = if (appearanceFromEditor) AppPage.GAUGE_APPEARANCE else secondaryPage
     var choosingTemplate by rememberSaveable { mutableStateOf(false) }
     fun select(destination: AppDestination) {
         if (performanceActive || editingProfile != null) return
@@ -149,7 +152,8 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
         secondaryPages = ArrayList(secondaryPages + page.name)
     }
     fun closePage() {
-        secondaryPages = ArrayList(secondaryPages.dropLast(1))
+        if (appearanceFromEditor) editorAppearanceOpen = false
+        else secondaryPages = ArrayList(secondaryPages.dropLast(1))
     }
     fun edit(profile: DashboardConfig) {
         editingProfile = profile.copy()
@@ -257,11 +261,11 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
         }
     }
 
-    BackHandler(enabled = editingProfile == null &&
+    BackHandler(enabled = appearanceFromEditor || editingProfile == null &&
         (secondaryPage != null || selectedDestination != AppDestination.HOME || chromeHidden)
     ) {
         when {
-            secondaryPage != null -> closePage()
+            visiblePage != null -> closePage()
             chromeHidden -> { viewModel.setFocusMode(false); viewModel.setHudMode(false); viewModel.setHeadUnitImmersive(false) }
             else -> select(AppDestination.HOME)
         }
@@ -287,10 +291,10 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
         }
         Scaffold(
             topBar = {
-                if (!chromeHidden && editingProfile == null && secondaryPage != AppPage.VEHICLES) {
+                if (!chromeHidden && (editingProfile == null || appearanceFromEditor) && visiblePage != AppPage.VEHICLES) {
                     TopAppBar(
                         navigationIcon = {
-                            if (secondaryPage != null) IconButton(onClick = ::closePage, enabled = !performanceActive) {
+                            if (visiblePage != null) IconButton(onClick = ::closePage, enabled = !performanceActive) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "กลับ")
                             } else NowTuneUpLogoMark(Modifier.padding(start = 12.dp, end = 6.dp).size(28.dp),
                                 foreground = MaterialTheme.colorScheme.onSurface,
@@ -299,7 +303,7 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                         },
                         title = {
                             Column {
-                                Text(secondaryPage?.title ?: selectedDestination.title, style = MaterialTheme.typography.titleMedium,
+                                Text(visiblePage?.title ?: selectedDestination.title, style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${activeVehicle?.displayName ?: "NowTuneUp"} · ${connectionState.shortLabel()}", style = MaterialTheme.typography.labelSmall,
                                     color = if (connectionState == ConnectionState.ERROR) MaterialTheme.colorScheme.error
@@ -308,7 +312,7 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                             }
                         },
                         actions = {
-                            if (secondaryPage == null) {
+                            if (visiblePage == null) {
                                 IconButton(onClick = { open(AppPage.CONNECTION) }, enabled = !performanceActive) {
                                     Icon(if (connectionState == ConnectionState.CONNECTED) Icons.Default.CheckCircle else Icons.Default.Bluetooth,
                                         contentDescription = "การเชื่อมต่อ: ${connectionState.shortLabel()}",
@@ -348,7 +352,16 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                                 }
                             },
                             onCancel = { editingProfile = null },
+                            appearanceOpen = appearanceFromEditor,
+                            onOpenGaugeAppearance = { editorAppearanceOpen = true },
                         )
+                        if (appearanceFromEditor) {
+                            GaugeAppearanceScreen(
+                                appearance = preferences.gaugeAppearance,
+                                theme = preferences.theme,
+                                onCommit = viewModel::setGaugeAppearance,
+                            )
+                        }
                     } else AnimatedContent(
                         targetState = selectedDestination to secondaryPage,
                         transitionSpec = {
