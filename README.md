@@ -1,6 +1,6 @@
 # NowTuneUp (NTU)
 
-Native UI redesign development is documented in [the audit and migration guide](docs/development/professional-redesign.md). The v1.19.5 candidate is described in [polling optimization](docs/development/v1.19.5-polling-optimization.md) and [release notes](docs/releases/v1.19.5.md). Production release assets are managed separately; this candidate is not yet published.
+NowTuneUp v1.19.5 introduced [polling optimization](docs/development/v1.19.5-polling-optimization.md). Version 1.19.6 adds [global gauge appearance](docs/development/v1.19.6-global-gauge-appearance.md). [Release notes](docs/releases/v1.19.6.md)
 
 NowTuneUp is a local-first Android vehicle monitor and its official Next.js product/release website. The Android app reads standardized, read-only OBD-II data through ELM327-compatible USB OTG and Bluetooth Classic adapters. The website explains compatibility and installation, discovers signed APKs from GitHub Releases on the server, and redirects downloads only to trusted GitHub assets.
 
@@ -32,13 +32,14 @@ No standalone backend exists. GitHub Releases is the production artifact store a
 
 - Package: `com.nowtuneup.app`; Android 8.0/API 26 minimum; target/compile SDK 35; version defined in `android-app/app/build.gradle.kts`.
 - Compose Material 3 automotive dashboard, portrait/landscape layout, live-data search, read-only DTC scan, local trips, settings, CSV writer, Room and DataStore.
+- Settings → Display → Gauge Appearance sets the palette and number style for Analog and Digital gauges. The page previews changes offline and keeps saved dashboard layouts and technical settings intact.
 - `ObdTransport` abstraction with debug mock and usb-serial-for-android implementation.
 - Serialized, timeout-bounded commands; sequential `ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATSP0`; Mode 01 PID parsing and read-only Mode 03.
 - There is no internet permission. The normal monitoring and diagnostic UI is read-only; legacy internal DTC clear code is not a supported user-facing feature.
 
 Hardware requires Android USB Host/OTG, an ELM327-compatible USB adapter, and an OBD-II vehicle. The serial library supports common CDC ACM, FTDI, CP210x, CH340/CH341, and PL2303 devices. Adapter and vehicle behavior still requires physical testing.
 
-The repository uses a text-only Gradle launcher because committed binary files are not supported. Its first invocation downloads the pinned Gradle 8.14.4 distribution to the user Gradle cache.
+The text-based Gradle launcher downloads the pinned Gradle 8.14.4 distribution to the user Gradle cache on first use.
 
 ```bash
 cd android-app
@@ -48,8 +49,8 @@ cd android-app
 ./gradlew assembleDebug
 ```
 
-Debug output: `android-app/app/build/outputs/apk/debug/NowTuneUp-v1.19.5-ui-test.apk`.
-Release candidate output: `android-app/app/build/outputs/apk/release/NowTuneUp-v1.19.5-release.apk` (unsigned without configured credentials; not publishable).
+Debug output is `android-app/app/build/outputs/apk/debug/NowTuneUp-v1.19.6-ui-test.apk`.
+The candidate release build is `android-app/app/build/outputs/apk/release/NowTuneUp-v1.19.6-release.apk`. Production signing uses the existing release workflow.
 
 Mock OBD is not enabled by default. BLE remains an experimental, disabled transport. Standard polling uses equal round-robin for demanded supported PIDs; active Time Slip uses speed priority and OBD-only timing. See the development guide for limits and validation.
 

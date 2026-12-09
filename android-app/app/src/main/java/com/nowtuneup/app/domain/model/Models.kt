@@ -401,4 +401,5 @@ data class DashboardPreferences(
     val autoConnectLastAdapter: Boolean = false,
     val continuousMonitoring: Boolean = false,
     val diagnosticLogging: Boolean = true,
+    val gaugeAppearance: GaugeAppearanceConfig = GaugeAppearanceConfig(),
 )

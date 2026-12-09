@@ -6,6 +6,7 @@ import com.nowtuneup.app.data.dashboard.DashboardRepository
 import com.nowtuneup.app.data.dashboard.DashboardStorageIssue
 import com.nowtuneup.app.data.dashboard.dashboardPollingDemand
 import com.nowtuneup.app.data.preferences.DashboardWorkspacePreferences
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,6 +32,7 @@ import com.nowtuneup.app.domain.model.DashboardConfig
 import com.nowtuneup.app.domain.model.DashboardPreferences
 import com.nowtuneup.app.domain.model.DiagnosticOverview
 import com.nowtuneup.app.domain.model.Dtc
+import com.nowtuneup.app.domain.model.GaugeAppearanceConfig
 import com.nowtuneup.app.domain.model.ObdTransportType
 import com.nowtuneup.app.domain.model.RefreshRate
 import com.nowtuneup.app.domain.model.ThemeConfig
@@ -50,6 +52,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -88,6 +91,10 @@ class MainViewModel @Inject constructor(
     private val workspaceMutation = Mutex()
     private val _dashboardPreferences = MutableStateFlow(DashboardPreferences())
     val dashboardPreferences = _dashboardPreferences.asStateFlow()
+    // Changes to gauge appearance only affect rendering and persistence.
+    private val telemetryPreferences = dashboardPreferences
+        .map { it.copy(gaugeAppearance = GaugeAppearanceConfig()) }
+        .distinctUntilChanged()
     private val dashboardPreferencesLoaded = MutableStateFlow(false)
     private val _dashboardWorkspaceReady = MutableStateFlow(false)
     val dashboardWorkspaceReady = _dashboardWorkspaceReady.asStateFlow()
@@ -154,7 +161,7 @@ class MainViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            dashboardPreferences.collect { preferences ->
+            telemetryPreferences.collect { preferences ->
                 session.setRefreshInterval(preferences.refreshRate.intervalMillis)
                 session.setFreshnessPreferences(preferences)
                 logger.setEnabled(preferences.diagnosticLogging)
@@ -186,11 +193,11 @@ class MainViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            combine(dashboards, dashboardPreferences) { _, _ -> Unit }
+            combine(dashboards, telemetryPreferences) { _, _ -> Unit }
                 .collect { applyPollingDemand() }
         }
         viewModelScope.launch {
-            combine(readings, connection, dashboardPreferences, dashboards) { values, state, preferences, _ ->
+            combine(readings, connection, telemetryPreferences, dashboards) { values, state, preferences, _ ->
                 Triple(values, state, preferences)
             }.collectLatest { (current, state, preferences) ->
                 // Clear expired alerts even when no ECU response arrives.
@@ -430,6 +437,16 @@ class MainViewModel @Inject constructor(
 
     private fun updatePreferences(change: (DashboardPreferences) -> DashboardPreferences) = viewModelScope.launch {
         settingsRepository.updateDashboardPreferences(change)
+    }
+
+    fun setGaugeAppearance(appearance: GaugeAppearanceConfig) {
+        viewModelScope.launch {
+            try {
+                settingsRepository.saveGaugeAppearance(appearance)
+            } catch (error: IOException) {
+                _error.value = "บันทึกรูปลักษณ์เกจไม่สำเร็จ: ${error.message.orEmpty()}"
+            }
+        }
     }
 
     /** A mutation's source of truth is persisted state, not the asynchronously emitted UI snapshot. */

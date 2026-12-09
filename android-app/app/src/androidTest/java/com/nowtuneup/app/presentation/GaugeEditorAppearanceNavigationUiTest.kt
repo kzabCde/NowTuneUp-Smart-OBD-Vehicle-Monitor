@@ -1,0 +1,179 @@
+package com.nowtuneup.app.presentation
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import com.nowtuneup.app.data.dashboard.DashboardDefaults
+import com.nowtuneup.app.domain.model.ColorConfig
+import com.nowtuneup.app.domain.model.DashboardConfig
+import com.nowtuneup.app.domain.model.DigitalRingColorPreset
+import com.nowtuneup.app.domain.model.DigitalRingConfig
+import com.nowtuneup.app.domain.model.GaugeAppearanceConfig
+import com.nowtuneup.app.domain.model.GaugePalette
+import com.nowtuneup.app.domain.model.GaugeStyle
+import com.nowtuneup.app.domain.model.ShiftLightConfig
+import com.nowtuneup.app.domain.model.WarningThreshold
+import com.nowtuneup.app.presentation.theme.GraphiteTheme
+import com.nowtuneup.app.presentation.theme.NtuTheme
+import com.nowtuneup.app.ui.dashboard.editor.DashboardEditor
+import com.nowtuneup.app.ui.screens.GaugeAppearanceScreen
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class GaugeEditorAppearanceNavigationUiTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun unappliedTechnicalEditsSurviveTheGlobalAppearanceRoundTrip() {
+        val original = DashboardDefaults.newProfile(id = "appearance-navigation", name = "Track dashboard")
+        val ring = DigitalRingConfig(
+            preset = DigitalRingColorPreset.CUSTOM,
+            segmentCount = 36,
+            digitColor = 0xFFACD36A,
+            activeSegmentColor = 0xFF6337E0,
+            showScaleLabels = false,
+        )
+        val shiftLight = ShiftLightConfig(
+            enabled = true, thresholdsRpm = listOf(3_500.0, 4_500.0), redlineRpm = 6_500.0, intensity = 0.55f,
+        )
+        val widget = DashboardDefaults.widgetCatalog.first { it.pid == 0x0D }.copy(
+            id = "track-speed",
+            title = "Editor target",
+            gaugeStyle = GaugeStyle.CUSTOM,
+            colors = ColorConfig(value = 0xFFF077CD, label = 0xFF9DE07A, needle = 0xFF8E66F0),
+            valueSize = 73,
+            decimals = 2,
+            canvasX = 2,
+            canvasY = 3,
+            canvasWidth = 6,
+            canvasHeight = 8,
+            zIndex = 12,
+            showPeakMarker = false,
+            threshold = WarningThreshold(warningHigh = 185.0, criticalHigh = 220.0),
+            digitalRing = ring,
+            shiftLight = shiftLight,
+        )
+        val profile = original.copy(
+            portrait = original.portrait.copy(widgets = listOf(widget)),
+            landscape = original.landscape.copy(widgets = listOf(widget.copy(title = "Landscape speed"))),
+        )
+        val appearanceOpen = mutableStateOf(false)
+        val appearance = mutableStateOf(GaugeAppearanceConfig())
+        var saved: DashboardConfig? = null
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true, gaugeAppearance = appearance.value) {
+                Box(Modifier.fillMaxSize()) {
+                    DashboardEditor(
+                        config = profile,
+                        drivingMode = false,
+                        onSave = { saved = it },
+                        onCancel = {},
+                        appearanceOpen = appearanceOpen.value,
+                        onOpenGaugeAppearance = { appearanceOpen.value = true },
+                    )
+                    if (appearanceOpen.value) {
+                        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                            TextButton(
+                                onClick = { appearanceOpen.value = false },
+                                modifier = Modifier.testTag("test-return-to-gauge-editor"),
+                            ) { Text("กลับไปตั้งค่าเกจ") }
+                            GaugeAppearanceScreen(
+                                appearance = appearance.value,
+                                theme = GraphiteTheme,
+                                onCommit = { appearance.value = it },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val widgetRow = hasText(widget.title) and hasClickAction() and hasAnySibling(hasText("ขึ้น"))
+        compose.onNodeWithTag("hud-editor-list").performScrollToNode(widgetRow)
+        compose.onNode(widgetRow).performClick()
+        compose.onNodeWithText("Widget Properties").assertIsDisplayed()
+        assertLegacyControlsAreAbsent()
+        compose.onNodeWithText("เกจเข็ม").performScrollTo().performClick().assertIsSelected()
+        assertLegacyControlsAreAbsent()
+        compose.onNodeWithText("เกจตัวเลข").performScrollTo().performClick().assertIsSelected()
+
+        val title = "Track speed"
+        val minimum = "ค่าต่ำสุด (ว่าง = Auto)"
+        val maximum = "ค่าสูงสุด (ว่าง = Auto)"
+        val redline = "รอบไฟแดง (RPM) · ไม่บังคับ"
+        val stages = compose.onNodeWithTag("gauge-shift-light-stages")
+        editorField("ชื่อ Widget").performTextReplacement(title)
+        editorField(minimum).performTextReplacement("-")
+        editorField(maximum).performTextReplacement("240")
+        stages.performScrollTo().performTextReplacement("4200,5000,6000")
+        editorField(redline).performTextReplacement("7250")
+        compose.onNodeWithText("แสดงตัวเลขสเกล").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag("gauge-editor-segment-count").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { change ->
+                assertTrue("Digital segment count is editable", change(48f))
+            }
+        val apply = compose.onNodeWithText("ใช้การตั้งค่า").assertIsNotEnabled()
+
+        compose.onNodeWithTag("gauge-editor-appearance").performScrollTo().performClick()
+        compose.onNodeWithText("Widget Properties").assertDoesNotExist()
+        compose.onNodeWithTag("gauge-appearance-settings").assertIsDisplayed()
+        val cyan = "gauge-appearance-palette-CYAN"
+        compose.onNodeWithTag("gauge-appearance-list", useUnmergedTree = true)
+            .performScrollToNode(hasTestTag(cyan))
+        compose.onNodeWithTag(cyan, useUnmergedTree = true).performClick().assertIsSelected()
+        compose.onNodeWithTag("test-return-to-gauge-editor").performClick()
+        compose.onNodeWithTag("gauge-appearance-settings").assertDoesNotExist()
+        compose.onNodeWithText("Widget Properties").assertExists()
+        compose.runOnIdle {
+            assertNull("Changing global appearance must not save dashboard edits", saved)
+            assertEquals(GaugePalette.CYAN, appearance.value.palette)
+        }
+
+        editorField("ชื่อ Widget").assertTextContains(title)
+        editorField(minimum).assertTextContains("-")
+        editorField(maximum).assertTextContains("240")
+        compose.onNodeWithTag("gauge-shift-light-toggle").performScrollTo().assertIsOn()
+        stages.performScrollTo().assertTextContains("4200,5000,6000")
+        editorField(redline).assertTextContains("7250")
+        compose.onNodeWithText("แสดงตัวเลขสเกล").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("จำนวนแถบ 48").performScrollTo().assertIsDisplayed()
+        apply.assertIsNotEnabled()
+
+        editorField(minimum).performTextReplacement("10")
+        apply.assertIsEnabled().performClick()
+        compose.onNodeWithText("บันทึก").performClick()
+        val expected = widget.copy(
+            title = title,
+            scaleMinimum = 10.0,
+            scaleMaximum = 240.0,
+            digitalRing = ring.copy(segmentCount = 48, showScaleLabels = true),
+            shiftLight = shiftLight.copy(thresholdsRpm = listOf(4_200.0, 5_000.0, 6_000.0), redlineRpm = 7_250.0),
+        )
+        compose.runOnIdle {
+            val result = checkNotNull(saved)
+            assertEquals("Save keeps geometry, thresholds and legacy appearance fields", expected, result.portrait.widgets.single())
+            assertEquals("Save leaves the other orientation intact", profile.landscape, result.landscape)
+        }
+    }
+
+    private fun editorField(label: String): SemanticsNodeInteraction =
+        compose.onNode(hasText(label) and hasSetTextAction()).performScrollTo()
+
+    private fun assertLegacyControlsAreAbsent() {
+        compose.onNodeWithText("สไตล์เกจ", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("ขนาดตัวเลข 73", useUnmergedTree = true).assertDoesNotExist()
+    }
+}

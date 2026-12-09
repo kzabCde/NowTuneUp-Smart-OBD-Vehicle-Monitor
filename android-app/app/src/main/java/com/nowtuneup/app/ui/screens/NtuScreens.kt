@@ -304,7 +304,11 @@ private enum class SettingsGroup(val title: String) {
 }
 
 @Composable
-fun SettingsScreen(viewModel: MainViewModel, onManageDashboards: (() -> Unit)? = null) {
+fun SettingsScreen(
+    viewModel: MainViewModel,
+    onManageDashboards: (() -> Unit)? = null,
+    onOpenGaugeAppearance: (() -> Unit)? = null,
+) {
     val preferences by viewModel.dashboardPreferences.collectAsState()
     val dashboards by viewModel.dashboards.collectAsState()
     val connectionState by viewModel.connection.collectAsState()
@@ -340,7 +344,12 @@ fun SettingsScreen(viewModel: MainViewModel, onManageDashboards: (() -> Unit)? =
                 item { OutlinedButton(onClick = viewModel::runAdapterSelfTest, modifier = Modifier.fillMaxWidth()) { Text("ทดสอบความเข้ากันได้ของ ELM327") } }
             }
             SettingsGroup.DISPLAY -> {
-                item { SettingsSection("หน้าตาแอป", "ธีมแอปแยกจากสีของหน้าปัดที่คุณบันทึกไว้") }
+                if (onOpenGaugeAppearance != null) item {
+                    OutlinedButton(onClick = onOpenGaugeAppearance, modifier = Modifier.fillMaxWidth()) {
+                        Text("รูปลักษณ์เกจ")
+                    }
+                }
+                item { SettingsSection("หน้าตาแอป", "เลือกโหมดมืดหรือสว่างให้เหมาะกับการใช้งาน") }
                 item { ChoiceChips { listOf(GraphiteTheme, DaylightTheme).forEach { theme -> FilterChip(selected = preferences.theme == theme,
                     onClick = { viewModel.selectTheme(theme) }, label = { Text(if (theme.name == "Graphite") "มืด · Graphite" else "สว่าง · Daylight") }) } } }
                 if (preferences.theme != GraphiteTheme && preferences.theme != DaylightTheme) item { Text("กำลังใช้ธีมเดิม: ${preferences.theme.name} · สีที่บันทึกไว้ยังคงอยู่", style = MaterialTheme.typography.bodySmall) }

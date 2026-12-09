@@ -18,7 +18,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nowtuneup.app.domain.model.*
-import java.util.Locale
 
 @Composable
 fun DashboardWidgetView(
@@ -31,9 +30,10 @@ fun DashboardWidgetView(
     shiftRpm: Double? = null,
 ) {
     val binding = bindTelemetryGauge(config, reading, stats, freshness)
-    val valueText = binding.value?.let { String.format(Locale.getDefault(), "%.${config.decimals}f", it) } ?: "Unavailable"
+    val valueText = formatGaugeNumber(binding.value, config.decimals)
+    val spokenValue = if (binding.value == null) "Unavailable" else valueText
     val alertText = if (binding.severity != AlertSeverity.NORMAL) ", ${binding.severity.name.lowercase()}" else ""
-    val summary = "${binding.label}, $valueText ${binding.unit.label()}, ${binding.freshness.name.lowercase()}$alertText"
+    val summary = "${binding.label}, $spokenValue ${binding.unit.label()}, ${binding.freshness.name.lowercase()}$alertText"
     val modifier = Modifier.fillMaxSize().alpha(config.opacity.coerceIn(0.20f, 1f))
         .semantics { contentDescription = summary }
     val presentation = config.type.primaryGaugePresentation()
