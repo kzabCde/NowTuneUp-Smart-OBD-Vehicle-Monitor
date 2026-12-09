@@ -106,9 +106,11 @@ class GaugeEditorAppearanceNavigationUiTest {
         compose.onNode(widgetRow).performClick()
         compose.onNodeWithText("Widget Properties").assertIsDisplayed()
         assertLegacyControlsAreAbsent()
-        compose.onNodeWithText("เกจเข็ม").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("เกจเข็ม").assertIsDisplayed().performClick()
+        compose.onNodeWithText("เกจเข็ม").assertIsSelected()
         assertLegacyControlsAreAbsent()
-        compose.onNodeWithText("เกจตัวเลข").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("เกจตัวเลข").assertIsDisplayed().performClick()
+        compose.onNodeWithText("เกจตัวเลข").assertIsSelected()
 
         val title = "Track speed"
         val minimum = "ค่าต่ำสุด (ว่าง = Auto)"
@@ -166,6 +168,87 @@ class GaugeEditorAppearanceNavigationUiTest {
             val result = checkNotNull(saved)
             assertEquals("Save keeps geometry, thresholds and legacy appearance fields", expected, result.portrait.widgets.single())
             assertEquals("Save leaves the other orientation intact", profile.landscape, result.landscape)
+        }
+    }
+
+    @Test fun switchingTypeUpdatesNameAndPreviewWithoutRenamingSensorOrChangingGeometry() {
+        val original = DashboardDefaults.newProfile(id = "type-switch", name = "Type switch")
+        val gauge = DashboardDefaults.widgetCatalog.first { it.pid == 0x0C }.copy(
+            id = "switch-rpm", title = "My RPM", digitalRing = null, canvasX = 2, canvasY = 3,
+        )
+        val profile = original.copy(portrait = original.portrait.copy(widgets = listOf(gauge)))
+        var saved: DashboardConfig? = null
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true) {
+                DashboardEditor(profile, false, { saved = it }, {})
+            }
+        }
+        val widgetRow = hasText(gauge.title) and hasClickAction() and hasAnySibling(hasText("ขึ้น"))
+        compose.onNodeWithTag("hud-editor-list").performScrollToNode(widgetRow)
+        compose.onNode(widgetRow).performClick()
+        compose.onNodeWithTag("gauge-editor-current-type").assertTextEquals("Analog Gauge")
+        compose.onNodeWithTag("gauge-editor-preview-DIAL").assertExists()
+        compose.onNodeWithTag("gauge-editor-type-DIGITAL").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("gauge-editor-type-DIGITAL").assertIsSelected()
+        compose.onNodeWithTag("gauge-editor-current-type").assertTextEquals("Digital Gauge")
+        compose.onNodeWithTag("gauge-editor-preview-DIGITAL").assertExists()
+        compose.onNodeWithTag("gauge-editor-preview-DIAL").assertDoesNotExist()
+        editorField("ชื่อ Widget").assertTextContains(gauge.title)
+        compose.onNodeWithTag("gauge-editor-segment-count").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { change -> assertTrue(change(48f)) }
+        compose.onNodeWithTag("gauge-editor-type-ANALOG").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("gauge-editor-type-ANALOG").assertIsSelected()
+        compose.onNodeWithTag("gauge-editor-current-type").assertTextEquals("Analog Gauge")
+        compose.onNodeWithTag("gauge-editor-preview-DIGITAL").assertDoesNotExist()
+        compose.onNodeWithTag("gauge-editor-type-DIGITAL").assertIsDisplayed().performClick()
+        compose.onNodeWithText("จำนวนแถบ 48").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("ใช้การตั้งค่า").performClick()
+        compose.onNodeWithText("บันทึก").performClick()
+        compose.runOnIdle {
+            assertEquals(gauge.copy(
+                type = com.nowtuneup.app.domain.model.DashboardWidgetType.DIGITAL,
+                digitalRing = DigitalRingConfig(segmentCount = 48),
+            ), checkNotNull(saved).portrait.widgets.single())
+            assertEquals(profile.landscape, checkNotNull(saved).landscape)
+        }
+    }
+
+    @Test fun legacyChartCanBeKeptOrExplicitlyConvertedWithoutChangingItsGeometry() {
+        val original = DashboardDefaults.newProfile(id = "legacy-chart", name = "Legacy chart")
+        val chart = DashboardDefaults.widgetCatalog.first { it.pid == 0x0C }.copy(
+            id = "legacy-rpm-chart", title = "RPM chart",
+            type = com.nowtuneup.app.domain.model.DashboardWidgetType.LINE_CHART,
+            canvasX = 1, canvasY = 2, canvasWidth = 8, canvasHeight = 5,
+        )
+        val profile = original.copy(portrait = original.portrait.copy(widgets = listOf(chart)),
+            landscape = original.landscape.copy(widgets = listOf(chart)))
+        var saved: DashboardConfig? = null
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true) {
+                DashboardEditor(profile, false, { saved = it }, {})
+            }
+        }
+        val widgetRow = hasText(chart.title) and hasClickAction() and hasAnySibling(hasText("ขึ้น"))
+        fun openChart() {
+            compose.onNodeWithTag("hud-editor-list").performScrollToNode(widgetRow)
+            compose.onNode(widgetRow).performClick()
+        }
+        openChart()
+        compose.onNodeWithTag("gauge-editor-current-type").assertTextEquals("Legacy Live Chart")
+        compose.onNodeWithTag("legacy-chart-notice").assertExists()
+        compose.onNodeWithTag("gauge-editor-type-LINE_CHART").assertDoesNotExist()
+        compose.onNodeWithText("ทำสำเนา Widget").assertDoesNotExist()
+        compose.onNodeWithText("ใช้การตั้งค่า").performClick()
+        openChart()
+        compose.onNodeWithTag("gauge-editor-current-type").assertTextEquals("Legacy Live Chart")
+        compose.onNodeWithTag("gauge-editor-type-DIGITAL").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("gauge-editor-current-type").assertTextEquals("Digital Gauge")
+        compose.onNodeWithText("แปลงเป็นเกจ").performClick()
+        compose.onNodeWithText("บันทึก").performClick()
+        compose.runOnIdle {
+            assertEquals(chart.copy(type = com.nowtuneup.app.domain.model.DashboardWidgetType.DIGITAL,
+                digitalRing = DigitalRingConfig()), checkNotNull(saved).portrait.widgets.single())
+            assertEquals(profile.landscape, checkNotNull(saved).landscape)
         }
     }
 

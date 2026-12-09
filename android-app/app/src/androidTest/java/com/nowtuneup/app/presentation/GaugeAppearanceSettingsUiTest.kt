@@ -77,6 +77,28 @@ class GaugeAppearanceSettingsUiTest {
         compose.runOnIdle { assertEquals(3, commits.size) }
     }
 
+    @Test fun canvasBackgroundIsGlobalAndIndependentFromGaugeFace() {
+        val saved = mutableStateOf(GaugeAppearanceConfig())
+        val commits = mutableListOf<GaugeAppearanceConfig>()
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true) {
+                GaugeAppearanceScreen(saved.value, GraphiteTheme, onCommit = {
+                    commits += it
+                    saved.value = it
+                })
+            }
+        }
+        control("dashboard-background-black").performClick().assertIsSelected()
+        compose.runOnIdle {
+            assertEquals(0xFF000000L, saved.value.dashboardBackground)
+            assertEquals(GaugeAppearanceConfig(dashboardBackground = 0xFF000000L), commits.single())
+            assertEquals(GaugeAppearanceResolver.resolve(GaugeAppearanceConfig(), GraphiteTheme).colors,
+                GaugeAppearanceResolver.resolve(saved.value, GraphiteTheme).colors)
+        }
+        control("dashboard-background-theme").performClick().assertIsSelected()
+        compose.runOnIdle { assertEquals(GaugeAppearanceConfig(), saved.value) }
+    }
+
     @Test fun sizeDragUpdatesLocallyAndCommitsOnlyOnRelease() {
         val initial = GaugeAppearanceConfig(
             palette = GaugePalette.AMBER,

@@ -69,6 +69,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.nowtuneup.app.data.dashboard.DashboardCodec
 import com.nowtuneup.app.data.dashboard.DashboardDefaults
+import com.nowtuneup.app.data.dashboard.changeGaugePresentation
+import com.nowtuneup.app.data.dashboard.libraryGaugeType
+import com.nowtuneup.app.data.dashboard.canDuplicateInEditor
+import com.nowtuneup.app.data.dashboard.presentationLabel
+import com.nowtuneup.app.domain.model.DigitalRingConfig
 import com.nowtuneup.app.data.dashboard.removeWidget
 import com.nowtuneup.app.data.dashboard.moveWidget
 import com.nowtuneup.app.data.dashboard.resizeWidget
@@ -81,11 +86,11 @@ import com.nowtuneup.app.domain.model.HUD_CANVAS_COLUMNS
 import com.nowtuneup.app.domain.model.HUD_CANVAS_ROWS
 import com.nowtuneup.app.domain.model.PrimaryGaugePresentation
 import com.nowtuneup.app.domain.model.ShiftLightConfig
-import com.nowtuneup.app.domain.model.ThemeConfig
 import com.nowtuneup.app.domain.model.VehicleReading
 import com.nowtuneup.app.domain.model.WarningThreshold
 import com.nowtuneup.app.domain.model.primaryGaugePresentation
 import com.nowtuneup.app.domain.model.primaryGaugeTypes
+import com.nowtuneup.app.presentation.theme.LocalGaugeAppearance
 import com.nowtuneup.app.ui.dashboard.components.DashboardWidgetView
 import com.nowtuneup.app.util.UnitConverter
 import kotlin.math.roundToInt
@@ -234,7 +239,8 @@ fun DashboardEditor(
                         selectedWidgetId = null
                         propertiesWidgetId = null
                     },
-                    onDuplicate = {
+                    onDuplicate = duplicate@{
+                        if (!widget.canDuplicateInEditor()) return@duplicate
                         val duplicate = widget.copy(
                             id = "${widget.id}-copy-${java.util.UUID.randomUUID()}",
                             canvasX = (widget.canvasX + 1).coerceAtMost((activeLayout.columns - widget.canvasWidth).coerceAtLeast(0)),
@@ -363,7 +369,12 @@ fun DashboardEditor(
                 activeLayout.widgets.sortedBy { it.zIndex }.forEach { widget ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { editWidget(widget.id) }, modifier = Modifier.weight(1f)) {
-                            Text(widget.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(widget.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(widget.type.presentationLabel(), style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("widget-type-${widget.id}"))
+                            }
                         }
                         TextButton(onClick = { commit(draft.withLayout(orientation, activeLayout.moveWidget(widget.id, -1))) }) { Text("ขึ้น") }
                         TextButton(onClick = { commit(draft.withLayout(orientation, activeLayout.moveWidget(widget.id, 1))) }) { Text("ลง") }
@@ -393,16 +404,10 @@ fun DashboardEditor(
                 }
             }
 
-            item {
-                SheetTitle("พื้นหลังโปรไฟล์")
-                ScrollableChips {
-                    DashboardDefaults.themes.forEach { theme ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { commit(draft.applyDashboardTheme(theme)) },
-                            label = { Text(theme.name) },
-                        )
-                    }
+            if (onOpenGaugeAppearance != null) item {
+                OutlinedButton(onClick = onOpenGaugeAppearance, modifier = Modifier.fillMaxWidth()
+                    .testTag("dashboard-editor-global-appearance")) {
+                    Text("รูปลักษณ์หน้าปัดและเกจ")
                 }
             }
 
@@ -444,7 +449,7 @@ private fun HudCanvasEditor(
     val aspect = if (orientation == EditorOrientation.PORTRAIT) 9f / 16f else 16f / 9f
     Surface(
         modifier = Modifier.fillMaxWidth().aspectRatio(aspect),
-        color = layout.background?.let { Color(it) } ?: Color(0xFF050708),
+        color = Color(LocalGaugeAppearance.current.canvasBackground()),
         shape = MaterialTheme.shapes.large,
         tonalElevation = 0.dp,
     ) {
@@ -590,7 +595,6 @@ private fun WidgetLibrarySheet(
     onDismiss: () -> Unit,
     onAdd: (DashboardWidgetConfig, DashboardWidgetType) -> Unit,
 ) {
-    var addChart by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -600,34 +604,26 @@ private fun WidgetLibrarySheet(
                 Text("Widget Library", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
                 TextButton(onClick = onDismiss) { Text("ปิด") }
             }
-            Text("เลือกค่าที่ต้องการแสดง แล้วปรับหน้าตาในตัวอย่าง", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !addChart, onClick = { addChart = false }, label = { Text("เกจ") })
-                FilterChip(selected = addChart, onClick = { addChart = true }, label = { Text("กราฟสด") })
-            }
+            Text("เลือกเซ็นเซอร์ แล้วปรับเป็นเกจเข็มหรือเกจตัวเลข", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Analog / Digital", style = MaterialTheme.typography.titleMedium)
 
             DashboardDefaults.widgetCatalog
-                .filter { it.pid >= 0 && it.type != DashboardWidgetType.SHIFT_LIGHT }
-                .forEach { source ->
-                    val type = if (addChart) {
-                        DashboardWidgetType.LINE_CHART
-                    } else {
-                        primaryGaugeTypes.firstOrNull { it.primaryGaugePresentation() == source.type.primaryGaugePresentation() }
-                            ?: DashboardWidgetType.DIGITAL
-                    }
+                .mapNotNull { source -> source.libraryGaugeType()?.let { source to it } }
+                .forEach { (source, type) ->
                     OutlinedButton(
                         onClick = { onAdd(source, type) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(Modifier.fillMaxWidth()) {
                             Text(source.title, fontWeight = FontWeight.Bold)
-                            Text(source.unit.label(), style = MaterialTheme.typography.labelSmall)
+                            Text("${source.unit.label()} · ${type.presentationLabel()}", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
 
-            if (!addChart) DashboardDefaults.widgetCatalog.firstOrNull { it.type == DashboardWidgetType.DTC_CARD }?.let { dtc ->
+            DashboardDefaults.widgetCatalog.firstOrNull { it.type == DashboardWidgetType.DTC_CARD }?.let { dtc ->
                 HorizontalDivider()
+                Text("เครื่องมือวินิจฉัย", style = MaterialTheme.typography.titleMedium)
                 OutlinedButton(
                     onClick = { onAdd(dtc, DashboardWidgetType.DTC_CARD) },
                     modifier = Modifier.fillMaxWidth(),
@@ -704,37 +700,54 @@ private fun WidgetPropertiesSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
-            Column(
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(propertiesScroll).padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Widget Properties", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+                Text(draft.type.presentationLabel(), style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.testTag("gauge-editor-current-type"))
 
+                if (widget.type == DashboardWidgetType.LINE_CHART) {
+                    Text("กราฟเดิมยังใช้งานได้ เลือกเกจใหม่เพื่อแปลงแล้วบันทึก",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("legacy-chart-notice"))
+                }
                 if (draft.pid >= 0) {
-                    SheetTitle("รูปแบบเกจ")
+                    SheetTitle(if (draft.type == DashboardWidgetType.LINE_CHART) "แปลงกราฟเดิมเป็นเกจ" else "รูปแบบเกจ")
                     ScrollableChips {
-                        (primaryGaugeTypes + DashboardWidgetType.LINE_CHART).forEach { candidate ->
+                        primaryGaugeTypes.forEach { candidate ->
                             val shownType = candidate in primaryGaugeTypes && presentation == candidate.primaryGaugePresentation()
                             FilterChip(
                                 selected = draft.type == candidate || shownType,
-                                onClick = { draft = draft.copy(type = candidate) },
+                                onClick = { draft = draft.changeGaugePresentation(candidate) },
                                 label = { Text(candidate.label()) },
+                                modifier = Modifier.testTag("gauge-editor-type-${candidate.name}"),
                             )
                         }
                     }
                 }
 
+            }
+            HorizontalDivider()
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(propertiesScroll).padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+
                 if (isGauge) {
                     Text("ตัวอย่างเกจ · ค่าสาธิต", style = MaterialTheme.typography.labelMedium)
                     Box(Modifier.fillMaxWidth().height(192.dp), contentAlignment = Alignment.Center) {
                         val sampleRpm = previewRpm(preview)
-                        DashboardWidgetView(
-                            config = preview,
-                            reading = previewReading(preview, sampleRpm),
-                            reduceMotion = true,
-                            dtcCount = null,
-                            shiftRpm = sampleRpm,
-                        )
+                        key(presentation) {
+                            Box(Modifier.fillMaxSize().testTag("gauge-editor-preview-${presentation?.name}")) {
+                                DashboardWidgetView(
+                                    config = preview,
+                                    reading = previewReading(preview, sampleRpm),
+                                    reduceMotion = true,
+                                    dtcCount = null,
+                                    shiftRpm = sampleRpm,
+                                )
+                            }
+                        }
                     }
                     SectionTitle("Gauge Appearance", "เกจนี้ใช้รูปลักษณ์ที่กำหนดไว้สำหรับเกจทุกตัว")
                     if (onOpenGaugeAppearance != null) {
@@ -747,18 +760,25 @@ private fun WidgetPropertiesSheet(
 
                 HorizontalDivider()
                 SheetTitle("เซ็นเซอร์")
+                if (draft.pid >= 0) {
+                    val sourceName = DashboardDefaults.widgetCatalog.firstOrNull { it.pid == draft.pid }?.title
+                        ?: "PID %02X".format(draft.pid)
+                    Text("ข้อมูล: $sourceName", style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("gauge-editor-current-sensor"))
+                }
                 OutlinedTextField(
                     value = draft.title,
                     onValueChange = { draft = draft.copy(title = it.take(40)) },
                     label = { Text("ชื่อ Widget") },
-                    modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text("ชื่อที่แสดงบนเกจ ไม่เปลี่ยนเมื่อสลับรูปแบบ") },
+                    modifier = Modifier.fillMaxWidth().testTag("gauge-editor-widget-name"),
                     singleLine = true,
                 )
 
                 if (draft.pid >= 0) {
                     SheetTitle("ข้อมูลที่แสดง")
                     ScrollableChips {
-                        val sources = DashboardDefaults.widgetCatalog.filter { it.pid >= 0 && it.type != DashboardWidgetType.SHIFT_LIGHT }
+                        val sources = DashboardDefaults.widgetCatalog.filter { it.libraryGaugeType() != null }
                         val currentSource = sources.firstOrNull { it.pid == draft.pid }
                         sources.forEach { source ->
                             FilterChip(selected = source.pid == draft.pid, onClick = {
@@ -869,6 +889,8 @@ private fun WidgetPropertiesSheet(
                     val ring = draft.digitalRing
                     if (ring == null) {
                         Text("จำนวนแถบ · อัตโนมัติ", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = { draft = draft.copy(digitalRing = DigitalRingConfig()) },
+                            modifier = Modifier.testTag("gauge-editor-enable-segments")) { Text("กำหนดจำนวนแถบ") }
                     } else {
                         FilterChip(
                             selected = ring.showScaleLabels,
@@ -929,7 +951,9 @@ private fun WidgetPropertiesSheet(
                     }
                 }
 
-                OutlinedButton(onClick = onDuplicate, enabled = layout.widgets.size < 64, modifier = Modifier.fillMaxWidth()) { Text("ทำสำเนา Widget") }
+                if (widget.canDuplicateInEditor()) {
+                    OutlinedButton(onClick = onDuplicate, enabled = layout.widgets.size < 64, modifier = Modifier.fillMaxWidth()) { Text("ทำสำเนา Widget") }
+                }
                 OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) { Text("ลบ Widget") }
                 TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("ปิด") }
             }
@@ -938,7 +962,7 @@ private fun WidgetPropertiesSheet(
                 onClick = { onApply(preview) },
                 enabled = draft.title.isNotBlank() && validScale && validWarnings && (!isGauge || !shiftEnabled || validShiftLight),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-            ) { Text("ใช้การตั้งค่า") }
+            ) { Text(if (widget.type == DashboardWidgetType.LINE_CHART && isGauge) "แปลงเป็นเกจ" else "ใช้การตั้งค่า") }
         }
     }
 }
@@ -984,6 +1008,7 @@ private fun createWidgetFromSource(
     type: DashboardWidgetType,
     layout: DashboardLayout,
 ): DashboardWidgetConfig {
+    require(type in primaryGaugeTypes || (type == DashboardWidgetType.DTC_CARD && source.type == type))
     val size = when (type) {
         DashboardWidgetType.ANALOG -> 5 to 7
         DashboardWidgetType.MINI_GAUGE -> 4 to 5
@@ -998,9 +1023,8 @@ private fun createWidgetFromSource(
     val height = size.second.coerceAtMost(layout.rows)
     val position = findOpenPosition(layout, width, height)
     val topZ = (layout.widgets.maxOfOrNull { it.zIndex } ?: -1) + 1
-    return source.copy(
+    return source.changeGaugePresentation(type).copy(
         id = "${source.id}-${java.util.UUID.randomUUID()}",
-        type = type,
         canvasX = position.first,
         canvasY = position.second,
         canvasWidth = width,
@@ -1102,11 +1126,6 @@ private fun DashboardConfig.copyOtherLayoutTo(target: EditorOrientation): Dashbo
     )
 }
 
-private fun DashboardConfig.applyDashboardTheme(theme: ThemeConfig): DashboardConfig = copy(
-    portrait = portrait.copy(background = theme.background),
-    landscape = landscape.copy(background = theme.background),
-)
-
 private fun EditorOrientation.label(): String = when (this) {
     EditorOrientation.PORTRAIT -> "แนวตั้ง"
     EditorOrientation.LANDSCAPE -> "แนวนอน"
@@ -1115,11 +1134,11 @@ private fun EditorOrientation.label(): String = when (this) {
 private fun DashboardWidgetType.label(): String = when (this) {
     DashboardWidgetType.SHIFT_LIGHT -> "Shift Light"
     DashboardWidgetType.DIGITAL -> "เกจตัวเลข"
-    DashboardWidgetType.DIGITAL_RING -> "วงแหวน"
+    DashboardWidgetType.DIGITAL_RING -> "เกจตัวเลข"
     DashboardWidgetType.ANALOG -> "เกจเข็ม"
-    DashboardWidgetType.MINI_GAUGE -> "เกจเล็ก"
-    DashboardWidgetType.PROGRESS -> "แถบค่า"
-    DashboardWidgetType.LINE_CHART -> "กราฟสด"
+    DashboardWidgetType.MINI_GAUGE -> "เกจเข็ม"
+    DashboardWidgetType.PROGRESS -> "เกจตัวเลข"
+    DashboardWidgetType.LINE_CHART -> "กราฟสดเดิม"
     DashboardWidgetType.DTC_CARD -> "DTC Status"
 }
 

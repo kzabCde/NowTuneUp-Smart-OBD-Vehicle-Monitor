@@ -22,10 +22,11 @@ data class TelemetryRecording(
     val samples: List<TelemetrySample>,
     val stopReason: String = "Stopped by user",
     val dataSource: String = "OBD",
+    val totalSampleCount: Int = samples.size,
 )
 
 /** Collection depends on source updates, never frame rendering. Duplicate/delayed responses are rejected. */
-class TelemetryBuffer(val capacity: Int = 20_000, private val rolling: Boolean = true) {
+class TelemetryBuffer(val capacity: Int = 20_000, private val rolling: Boolean = true, private val retainSamples: Boolean = true) {
     init { require(capacity > 0) }
     private val samples = ArrayDeque<TelemetrySample>()
     private val latestTime = mutableMapOf<Int, Long>()
@@ -58,6 +59,7 @@ class TelemetryBuffer(val capacity: Int = 20_000, private val rolling: Boolean =
                     reading.value.takeIf { valid }, reading.unit, if (valid) SampleQuality.VALID else SampleQuality.INVALID)
             }
         }
+        if (!retainSamples) return accepted
         val retained = if (rolling) accepted else accepted.take((capacity - samples.size).coerceAtLeast(0))
         retained.forEach { samples.addLast(it); while(samples.size > capacity) samples.removeFirst() }
         return retained
@@ -65,11 +67,15 @@ class TelemetryBuffer(val capacity: Int = 20_000, private val rolling: Boolean =
     fun snapshot(): List<TelemetrySample> = samples.toList()
 }
 
-fun telemetryCsv(recording: TelemetryRecording): String = buildString {
+internal const val TELEMETRY_CSV_HEADER = "recording_id,source_timestamp_ms,source_elapsed_nanos,pid,name,value,unit,quality"
+
+internal fun telemetryCsvRow(s: TelemetrySample): String {
     fun quote(value: String) = "\"" + value.replace("\"", "\"\"") + "\""
-    appendLine("recording_id,source_timestamp_ms,source_elapsed_nanos,pid,name,value,unit,quality")
-    recording.samples.forEach { s ->
-        appendLine(listOf(quote(s.recordingId), s.sourceTimestampMillis, s.sourceTimeNanos,
-            s.pid, quote(s.name), s.value?.toString().orEmpty(), quote(s.unit), s.quality).joinToString(","))
-    }
+    return listOf(quote(s.recordingId), s.sourceTimestampMillis, s.sourceTimeNanos,
+        s.pid, quote(s.name), s.value?.toString().orEmpty(), quote(s.unit), s.quality).joinToString(",")
+}
+
+fun telemetryCsv(recording: TelemetryRecording): String = buildString {
+    appendLine(TELEMETRY_CSV_HEADER)
+    recording.samples.forEach { appendLine(telemetryCsvRow(it)) }
 }

@@ -84,15 +84,12 @@ interface NtuToolsEntryPoint {
 }
 
 @Composable
-fun LiveDataScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit) {
+fun LiveDataScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit, onOpenTelemetry: () -> Unit = {}) {
     val readings by viewModel.readings.collectAsState()
     val connectionState by viewModel.connection.collectAsState()
     val connectionUi by viewModel.connectionUiState.collectAsState()
     val health by viewModel.adapterHealth.collectAsState()
     val turboQuality by viewModel.turboQuality.collectAsState()
-    val context = LocalContext.current
-    val tools = remember(context) { EntryPointAccessors.fromApplication(context.applicationContext, NtuToolsEntryPoint::class.java) }
-    val liveRepository = remember(tools) { tools.liveSessionRepository() }
     var query by rememberSaveable { mutableStateOf("") }
     val preferences by viewModel.dashboardPreferences.collectAsState()
     var showUnsupported by rememberSaveable { mutableStateOf(false) }
@@ -119,8 +116,9 @@ fun LiveDataScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit) {
             }
         }
         item {
-            val telemetrySamples by liveRepository.samples.collectAsState()
-            com.nowtuneup.app.feature.live.TelemetryPanel(liveRepository, telemetrySamples, connectionState == ConnectionState.CONNECTED, connectionUi.transportType.name)
+            OutlinedButton(onClick = onOpenTelemetry, modifier = Modifier.fillMaxWidth()) {
+                Text("เปิด Driving Telemetry")
+            }
         }
         if (ecuConnected) {
             item {
@@ -300,17 +298,15 @@ fun DiagnosticsScreen(viewModel: MainViewModel) {
 }
 
 private enum class SettingsGroup(val title: String) {
-    CONNECTION("การเชื่อมต่อ"), DISPLAY("การแสดงผล"), UNITS("หน่วย"), ALERTS("การเตือน"), STORAGE("ข้อมูลในอุปกรณ์"), ABOUT("เกี่ยวกับ")
+    CONNECTION("การเชื่อมต่อ"), APPEARANCE("รูปลักษณ์"), DISPLAY("การแสดงผล"), ALERTS("การเตือน"), STORAGE("ข้อมูลในอุปกรณ์"), ABOUT("เกี่ยวกับ")
 }
 
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
-    onManageDashboards: (() -> Unit)? = null,
     onOpenGaugeAppearance: (() -> Unit)? = null,
 ) {
     val preferences by viewModel.dashboardPreferences.collectAsState()
-    val dashboards by viewModel.dashboards.collectAsState()
     val connectionState by viewModel.connection.collectAsState()
     val connectionUi by viewModel.connectionUiState.collectAsState()
     val health by viewModel.adapterHealth.collectAsState()
@@ -343,7 +339,7 @@ fun SettingsScreen(
                 item { ConnectionHealthPanel(health, connectionState == ConnectionState.CONNECTED) }
                 item { OutlinedButton(onClick = viewModel::runAdapterSelfTest, modifier = Modifier.fillMaxWidth()) { Text("ทดสอบความเข้ากันได้ของ ELM327") } }
             }
-            SettingsGroup.DISPLAY -> {
+            SettingsGroup.APPEARANCE -> {
                 if (onOpenGaugeAppearance != null) item {
                     OutlinedButton(onClick = onOpenGaugeAppearance, modifier = Modifier.fillMaxWidth()) {
                         Text("รูปลักษณ์เกจ")
@@ -353,6 +349,9 @@ fun SettingsScreen(
                 item { ChoiceChips { listOf(GraphiteTheme, DaylightTheme).forEach { theme -> FilterChip(selected = preferences.theme == theme,
                     onClick = { viewModel.selectTheme(theme) }, label = { Text(if (theme.name == "Graphite") "มืด · Graphite" else "สว่าง · Daylight") }) } } }
                 if (preferences.theme != GraphiteTheme && preferences.theme != DaylightTheme) item { Text("กำลังใช้ธีมเดิม: ${preferences.theme.name} · สีที่บันทึกไว้ยังคงอยู่", style = MaterialTheme.typography.bodySmall) }
+            }
+            SettingsGroup.DISPLAY -> {
+                item { SettingsSection("การแสดงผลและ HUD", "การเคลื่อนไหว หน้าจอเต็ม และการใช้งานระหว่างขับขี่") }
                 item { ToggleSetting("ลดการเคลื่อนไหว", "ลดการเลื่อนหน้าและการเคลื่อนไหวของเข็ม", preferences.reduceMotion, viewModel::setReduceMotion) }
                 item { ToggleSetting("เปิดหน้าจอค้างขณะเชื่อมต่อ", "ใช้เมื่อวางโทรศัพท์เป็นหน้าปัด", preferences.keepScreenOn, viewModel::setKeepScreenOn) }
                 item { ToggleSetting("โหมดขับรถ", "ป้องกันการแก้ไขหน้าปัดระหว่างใช้งาน", preferences.drivingMode, viewModel::setDrivingMode) }
@@ -360,14 +359,6 @@ fun SettingsScreen(
                 item { ToggleSetting("เต็มจออัตโนมัติเมื่อเชื่อมต่อ", "ซ่อนเมนูหลักเมื่อเข้าสู่หน้าปัด", preferences.autoFocusOnConnect, viewModel::setAutoFocusOnConnect) }
                 item { ToggleSetting("จอรถยนต์แบบเต็มจอ", "ปรับพื้นที่แสดงผลเมื่อใช้จอ Head unit", preferences.headUnitImmersive, viewModel::setHeadUnitImmersive) }
                 item { ToggleSetting("แสดงค่าต่ำสุด–สูงสุด", "ใช้ค่าจาก session ปัจจุบัน", preferences.showMinMax, viewModel::setShowMinMax) }
-                if (dashboards.isNotEmpty()) item { ChoiceChips { dashboards.forEach { dashboard -> FilterChip(selected = preferences.selectedDashboardId == dashboard.id,
-                    onClick = { viewModel.selectDashboard(dashboard.id) }, label = { Text(dashboard.name) }) } } }
-                onManageDashboards?.let { action -> item { OutlinedButton(onClick = action, modifier = Modifier.fillMaxWidth()) { Text("จัดการหน้าปัด") } } }
-            }
-            SettingsGroup.UNITS -> {
-                item { SettingsSection("หน่วยของแต่ละ Widget", "เปลี่ยนหน่วยพร้อมช่วงสเกลและค่าการเตือนในคุณสมบัติ Widget") }
-                item { MessageCard("เลือกหน่วยที่เหมาะกับข้อมูล", "ความเร็ว อุณหภูมิ และความดันตั้งค่าแยกได้ในหน้าจัดหน้าปัด หน่วยที่แปลงไม่ได้จะไม่ถูกนำมาแสดงเป็นค่าจริง") }
-                onManageDashboards?.let { action -> item { Button(onClick = action, modifier = Modifier.fillMaxWidth()) { Text("เปิดจัดการหน้าปัด") } } }
             }
             SettingsGroup.ALERTS -> {
                 item { SettingsSection("การแจ้งเตือนค่า", "กำหนด threshold ของแต่ละ Widget ในตัวแก้ไขหน้าปัด") }
@@ -387,7 +378,7 @@ fun SettingsScreen(
                 item { OutlinedButton(onClick = { shareText(context, "NowTuneUp diagnostic report", viewModel.exportDiagnosticLogs()) }, modifier = Modifier.fillMaxWidth()) { Text("ส่งรายงานระบบปัจจุบัน") } }
                 item { OutlinedButton(onClick = { shareText(context, "NowTuneUp last session report", viewModel.exportLastSessionReport()) }, modifier = Modifier.fillMaxWidth()) { Text("ส่งรายงาน Session ล่าสุด") } }
                 item { TextButton(onClick = { confirmClearLogs = true }) { Text("ลบบันทึกการเชื่อมต่อ…") } }
-                item { Text("จัดการและส่งออก telemetry จากหน้าข้อมูลสด ลบผลทดสอบเป็นรายรายการจาก History", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                item { Text("จัดการและส่งออก telemetry จาก Driving Telemetry ลบผลทดสอบเป็นรายรายการจาก History", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             SettingsGroup.ABOUT -> {
                 item { SettingsSection("NowTuneUp", "Professional automotive technology · local-first") }

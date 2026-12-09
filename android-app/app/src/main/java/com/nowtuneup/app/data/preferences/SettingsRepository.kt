@@ -207,6 +207,7 @@ private fun readGaugeAppearance(value: JsonElement?): GaugeAppearanceConfig {
         numberFont = appearance.enumOrNull<GaugeNumberFont>("numberFont") ?: defaults.numberFont,
         numberScalePercent = appearance.get("numberScalePercent")?.integerOrNull() ?: defaults.numberScalePercent,
         numberWeight = appearance.enumOrNull<GaugeNumberWeight>("numberWeight") ?: defaults.numberWeight,
+        dashboardBackground = appearance.get("dashboardBackground")?.primitiveNumberOrNull()?.toLongOrNull(),
     )
 }
 
