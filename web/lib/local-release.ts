@@ -1,16 +1,16 @@
 import type { ReleaseInfo } from "@/lib/validation/releases";
 
 export const localRelease: ReleaseInfo = {
-  "version": "1.19.6",
-  "tagName": "v1.19.6",
-  "versionCode": 35,
-  "apkName": "NowTuneUp-v1.19.6-release.apk",
-  "apkSize": 13334296,
-  "downloadUrl": "https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/releases/download/v1.19.6/NowTuneUp-v1.19.6-release.apk",
-  "sha256": "acfae12f897626d2eebf75fedb8251cad0cfb6232d44f4c6719df11c9ea30bb7",
+  "version": "1.19.7",
+  "tagName": "v1.19.7",
+  "versionCode": 36,
+  "apkName": "NowTuneUp-v1.19.7-release.apk",
+  "apkSize": 13383452,
+  "downloadUrl": "https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/releases/download/v1.19.7/NowTuneUp-v1.19.7-release.apk",
+  "sha256": "ebf487ef1c624d706487f53cd5e468ed2cd820606fcfa59a125fe817e41211f9",
   "minimumAndroid": "Android 8.0",
-  "publishedAt": "2026-12-09T03:42:49Z",
-  "releaseNotes": "# NowTuneUp 1.19.6 — Global gauge appearance\n\nBuild 35 supports Android 8.0 and later. The production package is `com.nowtuneup.app`, targets SDK 35, and ships as `NowTuneUp-v1.19.6-release.apk`.\n\n## Gauge appearance\n\n- Choose six built-in palettes or define a custom palette for the Analog and Digital gauges. Built-in palettes adapt to dark and daylight app themes.\n- Pick Technical, Modern, Motorsport, Classic, or Segmented numerals. Adjust number size from 80% to 140% and choose Regular, Medium, or Bold. Segmented includes DSEG7 Classic Regular and Bold and uses Regular for Medium.\n- Preview changes on sample RPM and speed gauges in Settings → Display → Gauge Appearance. Gauge settings retain the sensor, unit, alert thresholds, and integrated Shift Light.\n- Use the appearance entry in the gauge editor to reach global settings while keeping your current edits.\n\nExisting v1.19.5 dashboard imports retain both orientations, technical settings, and legacy fields. Their displayed appearance follows the app-wide settings.\n\nAutomated verification covers legacy dashboard imports, preference persistence, both gauge types and their alerts, and the v1.19.5 polling regression suite. Physical ECU, adapter, and head-unit checks remain open. [Verification report](https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/blob/v1.19.6/docs/development/v1.19.6-verification.md)\n\n\n## What's Changed\n* Publish NowTuneUp 1.19.5 signed APK on the website by @kzabCde in https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/pull/57\n* NowTuneUp 1.19.6 global gauge appearance by @kzabCde in https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/pull/58\n\n\n**Full Changelog**: https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/compare/v1.19.5...v1.19.6"
+  "publishedAt": "2026-12-09T05:10:43Z",
+  "releaseNotes": "# NowTuneUp 1.19.7 — Dashboard simplification & driving telemetry\n\nBuild 36 · Android 8.0+ · package com.nowtuneup.app. Expected signed asset: NowTuneUp-v1.19.7-release.apk.\n\n- Global Dashboard background and gauge appearance, separate from Display/HUD. Old per-layout backgrounds remain stored; the effective theme is used by default. HUD projection remains black.\n- Stable Analog/Digital type selector and preview, preserved custom sensor name and technical configuration.\n- New gauge creation is limited to Analog and Digital; DTC is a separate utility. Existing chart widgets remain readable and may be explicitly converted.\n- Dedicated Driving Telemetry workspace: Live charts, pause inspection, actual retained time windows, recording and offline history.\n- Extended recording writes bounded chunks off the polling callback. Up to 250,000 observations, four hours, 64 MiB per session, 256 MiB total; first reached limit wins. Interrupted recording recovery retains committed chunks. Uncommitted observations can be lost on interruption or I/O failure. Newest 20 sessions retained.\n- History now contains Performance and Driving Sessions. Recorded observations are accessible in 2,000-sample pages with zoom, pan, cursor and 1/2/4x window replay. Full CSV export streams all recorded samples. Replay does not cross page boundaries automatically.\n- Legacy JSON recordings remain readable. No Room migration or new permissions.\n\nPhysical adapter/ECU, endurance and head-unit validation remain outstanding; see [verification](../development/v1.19.7-verification.md). This is a candidate until signed publication and website sync complete.\n\n\n## What's Changed\n* Publish NowTuneUp 1.19.6 signed APK on the website by @kzabCde in https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/pull/59\n* NowTuneUp v1.19.7 — Dashboard simplification & driving telemetry (M01–M07) by @kzabCde in https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/pull/60\n\n\n**Full Changelog**: https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/compare/v1.19.6...v1.19.7"
 };
 
 export function getLocalRelease(version?: string) {
