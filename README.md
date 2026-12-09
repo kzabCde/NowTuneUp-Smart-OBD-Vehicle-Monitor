@@ -1,6 +1,6 @@
 # NowTuneUp (NTU)
 
-Production v1.19.5 introduced [polling optimization](docs/development/v1.19.5-polling-optimization.md). The v1.19.6 candidate adds [global gauge appearance](docs/development/v1.19.6-global-gauge-appearance.md) and is tracked separately from production downloads. [Candidate notes](docs/releases/v1.19.6.md)
+NowTuneUp v1.19.5 introduced [polling optimization](docs/development/v1.19.5-polling-optimization.md). Version 1.19.6 adds [global gauge appearance](docs/development/v1.19.6-global-gauge-appearance.md). [Release notes](docs/releases/v1.19.6.md)
 
 NowTuneUp is a local-first Android vehicle monitor and its official Next.js product/release website. The Android app reads standardized, read-only OBD-II data through ELM327-compatible USB OTG and Bluetooth Classic adapters. The website explains compatibility and installation, discovers signed APKs from GitHub Releases on the server, and redirects downloads only to trusted GitHub assets.
 
