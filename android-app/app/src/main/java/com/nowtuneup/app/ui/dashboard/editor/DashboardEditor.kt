@@ -70,6 +70,8 @@ import androidx.compose.ui.zIndex
 import com.nowtuneup.app.data.dashboard.DashboardCodec
 import com.nowtuneup.app.data.dashboard.DashboardDefaults
 import com.nowtuneup.app.data.dashboard.changeGaugePresentation
+import com.nowtuneup.app.data.dashboard.libraryGaugeType
+import com.nowtuneup.app.data.dashboard.canDuplicateInEditor
 import com.nowtuneup.app.data.dashboard.presentationLabel
 import com.nowtuneup.app.domain.model.DigitalRingConfig
 import com.nowtuneup.app.data.dashboard.removeWidget
@@ -237,7 +239,8 @@ fun DashboardEditor(
                         selectedWidgetId = null
                         propertiesWidgetId = null
                     },
-                    onDuplicate = {
+                    onDuplicate = duplicate@{
+                        if (!widget.canDuplicateInEditor()) return@duplicate
                         val duplicate = widget.copy(
                             id = "${widget.id}-copy-${java.util.UUID.randomUUID()}",
                             canvasX = (widget.canvasX + 1).coerceAtMost((activeLayout.columns - widget.canvasWidth).coerceAtLeast(0)),
@@ -592,7 +595,6 @@ private fun WidgetLibrarySheet(
     onDismiss: () -> Unit,
     onAdd: (DashboardWidgetConfig, DashboardWidgetType) -> Unit,
 ) {
-    var addChart by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -602,34 +604,26 @@ private fun WidgetLibrarySheet(
                 Text("Widget Library", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
                 TextButton(onClick = onDismiss) { Text("ปิด") }
             }
-            Text("เลือกค่าที่ต้องการแสดง แล้วปรับหน้าตาในตัวอย่าง", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !addChart, onClick = { addChart = false }, label = { Text("เกจ") })
-                FilterChip(selected = addChart, onClick = { addChart = true }, label = { Text("กราฟสด") })
-            }
+            Text("เลือกเซ็นเซอร์ แล้วปรับเป็นเกจเข็มหรือเกจตัวเลข", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Analog / Digital", style = MaterialTheme.typography.titleMedium)
 
             DashboardDefaults.widgetCatalog
-                .filter { it.pid >= 0 && it.type != DashboardWidgetType.SHIFT_LIGHT }
-                .forEach { source ->
-                    val type = if (addChart) {
-                        DashboardWidgetType.LINE_CHART
-                    } else {
-                        primaryGaugeTypes.firstOrNull { it.primaryGaugePresentation() == source.type.primaryGaugePresentation() }
-                            ?: DashboardWidgetType.DIGITAL
-                    }
+                .mapNotNull { source -> source.libraryGaugeType()?.let { source to it } }
+                .forEach { (source, type) ->
                     OutlinedButton(
                         onClick = { onAdd(source, type) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(Modifier.fillMaxWidth()) {
                             Text(source.title, fontWeight = FontWeight.Bold)
-                            Text(source.unit.label(), style = MaterialTheme.typography.labelSmall)
+                            Text("${source.unit.label()} · ${type.presentationLabel()}", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
 
-            if (!addChart) DashboardDefaults.widgetCatalog.firstOrNull { it.type == DashboardWidgetType.DTC_CARD }?.let { dtc ->
+            DashboardDefaults.widgetCatalog.firstOrNull { it.type == DashboardWidgetType.DTC_CARD }?.let { dtc ->
                 HorizontalDivider()
+                Text("เครื่องมือวินิจฉัย", style = MaterialTheme.typography.titleMedium)
                 OutlinedButton(
                     onClick = { onAdd(dtc, DashboardWidgetType.DTC_CARD) },
                     modifier = Modifier.fillMaxWidth(),
@@ -714,10 +708,15 @@ private fun WidgetPropertiesSheet(
                 Text(draft.type.presentationLabel(), style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.testTag("gauge-editor-current-type"))
 
+                if (widget.type == DashboardWidgetType.LINE_CHART) {
+                    Text("กราฟสดเดิมยังใช้งานได้ ไม่ถูกลบอัตโนมัติ เลือกรูปแบบเกจใหม่หากต้องการแปลง แล้วกดใช้การตั้งค่าและบันทึก",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("legacy-chart-notice"))
+                }
                 if (draft.pid >= 0) {
-                    SheetTitle("รูปแบบเกจ")
+                    SheetTitle(if (draft.type == DashboardWidgetType.LINE_CHART) "แปลงกราฟเดิมเป็นเกจ" else "รูปแบบเกจ")
                     ScrollableChips {
-                        (primaryGaugeTypes + DashboardWidgetType.LINE_CHART).forEach { candidate ->
+                        primaryGaugeTypes.forEach { candidate ->
                             val shownType = candidate in primaryGaugeTypes && presentation == candidate.primaryGaugePresentation()
                             FilterChip(
                                 selected = draft.type == candidate || shownType,
@@ -774,7 +773,7 @@ private fun WidgetPropertiesSheet(
                 if (draft.pid >= 0) {
                     SheetTitle("ข้อมูลที่แสดง")
                     ScrollableChips {
-                        val sources = DashboardDefaults.widgetCatalog.filter { it.pid >= 0 && it.type != DashboardWidgetType.SHIFT_LIGHT }
+                        val sources = DashboardDefaults.widgetCatalog.filter { it.libraryGaugeType() != null }
                         val currentSource = sources.firstOrNull { it.pid == draft.pid }
                         sources.forEach { source ->
                             FilterChip(selected = source.pid == draft.pid, onClick = {
@@ -947,7 +946,9 @@ private fun WidgetPropertiesSheet(
                     }
                 }
 
-                OutlinedButton(onClick = onDuplicate, enabled = layout.widgets.size < 64, modifier = Modifier.fillMaxWidth()) { Text("ทำสำเนา Widget") }
+                if (widget.canDuplicateInEditor()) {
+                    OutlinedButton(onClick = onDuplicate, enabled = layout.widgets.size < 64, modifier = Modifier.fillMaxWidth()) { Text("ทำสำเนา Widget") }
+                }
                 OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) { Text("ลบ Widget") }
                 TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("ปิด") }
             }
@@ -956,7 +957,7 @@ private fun WidgetPropertiesSheet(
                 onClick = { onApply(preview) },
                 enabled = draft.title.isNotBlank() && validScale && validWarnings && (!isGauge || !shiftEnabled || validShiftLight),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-            ) { Text("ใช้การตั้งค่า") }
+            ) { Text(if (widget.type == DashboardWidgetType.LINE_CHART && isGauge) "แปลงเป็นเกจ" else "ใช้การตั้งค่า") }
         }
     }
 }
@@ -1002,6 +1003,7 @@ private fun createWidgetFromSource(
     type: DashboardWidgetType,
     layout: DashboardLayout,
 ): DashboardWidgetConfig {
+    require(type in primaryGaugeTypes || (type == DashboardWidgetType.DTC_CARD && source.type == type))
     val size = when (type) {
         DashboardWidgetType.ANALOG -> 5 to 7
         DashboardWidgetType.MINI_GAUGE -> 4 to 5
@@ -1131,7 +1133,7 @@ private fun DashboardWidgetType.label(): String = when (this) {
     DashboardWidgetType.ANALOG -> "เกจเข็ม"
     DashboardWidgetType.MINI_GAUGE -> "เกจเข็ม"
     DashboardWidgetType.PROGRESS -> "เกจตัวเลข"
-    DashboardWidgetType.LINE_CHART -> "กราฟสด"
+    DashboardWidgetType.LINE_CHART -> "กราฟสดเดิม"
     DashboardWidgetType.DTC_CARD -> "DTC Status"
 }
 

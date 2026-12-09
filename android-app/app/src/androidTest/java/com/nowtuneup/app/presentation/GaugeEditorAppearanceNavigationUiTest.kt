@@ -208,6 +208,45 @@ class GaugeEditorAppearanceNavigationUiTest {
         }
     }
 
+    @Test fun legacyChartCanBeKeptOrExplicitlyConvertedWithoutChangingItsGeometry() {
+        val original = DashboardDefaults.newProfile(id = "legacy-chart", name = "Legacy chart")
+        val chart = DashboardDefaults.widgetCatalog.first { it.pid == 0x0C }.copy(
+            id = "legacy-rpm-chart", title = "RPM chart",
+            type = com.nowtuneup.app.domain.model.DashboardWidgetType.LINE_CHART,
+            canvasX = 1, canvasY = 2, canvasWidth = 8, canvasHeight = 5,
+        )
+        val profile = original.copy(portrait = original.portrait.copy(widgets = listOf(chart)),
+            landscape = original.landscape.copy(widgets = listOf(chart)))
+        var saved: DashboardConfig? = null
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true) {
+                DashboardEditor(profile, false, { saved = it }, {})
+            }
+        }
+        val widgetRow = hasText(chart.title) and hasClickAction() and hasAnySibling(hasText("ขึ้น"))
+        fun openChart() {
+            compose.onNodeWithTag("hud-editor-list").performScrollToNode(widgetRow)
+            compose.onNode(widgetRow).performClick()
+        }
+        openChart()
+        compose.onNodeWithTag("gauge-editor-current-type").assertTextEquals("Legacy Live Chart")
+        compose.onNodeWithTag("legacy-chart-notice").assertExists()
+        compose.onNodeWithTag("gauge-editor-type-LINE_CHART").assertDoesNotExist()
+        compose.onNodeWithText("ทำสำเนา Widget").assertDoesNotExist()
+        compose.onNodeWithText("ใช้การตั้งค่า").performClick()
+        openChart()
+        compose.onNodeWithTag("gauge-editor-current-type").assertTextEquals("Legacy Live Chart")
+        compose.onNodeWithTag("gauge-editor-type-DIGITAL").performScrollTo().performClick()
+        compose.onNodeWithTag("gauge-editor-current-type").assertTextEquals("Digital Gauge")
+        compose.onNodeWithText("แปลงเป็นเกจ").performClick()
+        compose.onNodeWithText("บันทึก").performClick()
+        compose.runOnIdle {
+            assertEquals(chart.copy(type = com.nowtuneup.app.domain.model.DashboardWidgetType.DIGITAL,
+                digitalRing = DigitalRingConfig()), checkNotNull(saved).portrait.widgets.single())
+            assertEquals(profile.landscape, checkNotNull(saved).landscape)
+        }
+    }
+
     private fun editorField(label: String): SemanticsNodeInteraction =
         compose.onNode(hasText(label) and hasSetTextAction()).performScrollTo()
 

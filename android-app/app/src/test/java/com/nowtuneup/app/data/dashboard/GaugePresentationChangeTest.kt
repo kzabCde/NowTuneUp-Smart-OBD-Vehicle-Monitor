@@ -32,7 +32,7 @@ class GaugePresentationChangeTest {
         listOf(DashboardWidgetType.DIGITAL, DashboardWidgetType.DIGITAL_RING, DashboardWidgetType.PROGRESS).forEach {
             assertEquals("Digital Gauge", it.presentationLabel())
         }
-        assertEquals("Live Chart", DashboardWidgetType.LINE_CHART.presentationLabel())
+        assertEquals("Legacy Live Chart", DashboardWidgetType.LINE_CHART.presentationLabel())
         assertEquals("DTC Status", DashboardWidgetType.DTC_CARD.presentationLabel())
     }
 
