@@ -92,6 +92,7 @@ import com.nowtuneup.app.domain.model.primaryGaugePresentation
 import com.nowtuneup.app.domain.model.primaryGaugeTypes
 import com.nowtuneup.app.presentation.theme.LocalGaugeAppearance
 import com.nowtuneup.app.ui.dashboard.components.DashboardWidgetView
+import com.nowtuneup.app.ui.screens.WidgetGaugeColorsPanel
 import com.nowtuneup.app.util.UnitConverter
 import kotlin.math.roundToInt
 
@@ -749,12 +750,14 @@ private fun WidgetPropertiesSheet(
                             }
                         }
                     }
-                    SectionTitle("Gauge Appearance", "เกจนี้ใช้รูปลักษณ์ที่กำหนดไว้สำหรับเกจทุกตัว")
+                    SectionTitle("Gauge Colors", "สีของเกจนี้เท่านั้น • เปลี่ยนสีแล้วดูตัวอย่างด้านบนก่อนบันทึก")
+                    WidgetGaugeColorsPanel(draft.gaugeColors) { colors -> draft = draft.copy(gaugeColors = colors) }
+                    SectionTitle("Number Appearance", "ฟอนต์ ขนาด และน้ำหนักตัวเลขใช้ร่วมกันทุกเกจ")
                     if (onOpenGaugeAppearance != null) {
                         OutlinedButton(
                             onClick = onOpenGaugeAppearance,
                             modifier = Modifier.fillMaxWidth().testTag("gauge-editor-appearance"),
-                        ) { Text("จัดการสี ฟอนต์ และขนาดตัวเลข") }
+                        ) { Text("จัดการฟอนต์และขนาดตัวเลขรวม") }
                     }
                 }
 

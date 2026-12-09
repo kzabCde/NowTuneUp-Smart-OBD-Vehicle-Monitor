@@ -41,9 +41,8 @@ class GaugeAppearanceSettingsUiTest {
         }
 
         assertPreviews(persisted.value, FontFamily.Monospace, FontWeight.Bold)
-        control("gauge-appearance-palette-CYAN").performClick().assertIsSelected()
-        val cyan = GaugeAppearanceConfig(palette = GaugePalette.CYAN)
-        assertPreviews(cyan, FontFamily.Monospace, FontWeight.Bold)
+        compose.onNodeWithTag("gauge-appearance-palette-CYAN").assertDoesNotExist()
+        val cyan = GaugeAppearanceConfig()
 
         val classicTag = "gauge-appearance-font-CLASSIC"
         control(classicTag)
@@ -61,7 +60,7 @@ class GaugeAppearanceSettingsUiTest {
         assertPreviews(saved, FontFamily.Serif, FontWeight.Medium)
 
         compose.runOnIdle {
-            assertEquals(listOf(cyan, classicCyan, saved), commits)
+            assertEquals(listOf(classicCyan, saved), commits)
             assertEquals(GaugeAppearanceConfig(), persisted.value)
             // Simulate the host's persistence echo after the settings destination is closed.
             showing.value = false
@@ -71,10 +70,9 @@ class GaugeAppearanceSettingsUiTest {
         compose.runOnIdle { showing.value = true }
 
         assertPreviews(saved, FontFamily.Serif, FontWeight.Medium)
-        control("gauge-appearance-palette-CYAN").assertIsSelected()
         control(classicTag).assertIsSelected()
         control("gauge-appearance-weight-MEDIUM").assertIsSelected()
-        compose.runOnIdle { assertEquals(3, commits.size) }
+        compose.runOnIdle { assertEquals(2, commits.size) }
     }
 
     @Test fun canvasBackgroundIsGlobalAndIndependentFromGaugeFace() {
@@ -97,6 +95,42 @@ class GaugeAppearanceSettingsUiTest {
         }
         control("dashboard-background-theme").performClick().assertIsSelected()
         compose.runOnIdle { assertEquals(GaugeAppearanceConfig(), saved.value) }
+    }
+
+    @Test fun dashboardPickerUsesPresetsAndRgbWithoutSavingUntilConfirmed() {
+        val saved = mutableStateOf(GaugeAppearanceConfig())
+        val commits = mutableListOf<GaugeAppearanceConfig>()
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true) {
+                GaugeAppearanceScreen(saved.value, GraphiteTheme, onCommit = { commits += it; saved.value = it })
+            }
+        }
+        control("dashboard-background-custom").performClick()
+        compose.onNodeWithTag("rgb-preset-4").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(commits.isEmpty()) }
+        compose.onNodeWithTag("rgb-picker-cancel").performClick()
+        compose.runOnIdle { assertEquals(GaugeAppearanceConfig(), saved.value) }
+        control("dashboard-background-custom").performClick()
+        compose.onNodeWithTag("rgb-preset-0").performScrollTo().performClick()
+        setRgb("red", 34f)
+        setRgb("green", 123f)
+        setRgb("blue", 210f)
+        compose.runOnIdle { assertTrue(commits.isEmpty()) }
+        compose.onNodeWithTag("rgb-picker-confirm").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(GaugeAppearanceConfig(dashboardBackground = 0xFF227BD2L)), commits)
+        }
+        control("dashboard-background-custom").performClick()
+        compose.onNodeWithTag("rgb-picker-red-value").performScrollTo().assertTextEquals("34")
+        compose.onNodeWithTag("rgb-picker-green-value").performScrollTo().assertTextEquals("123")
+        compose.onNodeWithTag("rgb-picker-blue-value").performScrollTo().assertTextEquals("210")
+        compose.onNodeWithTag("rgb-picker-cancel").performClick()
+    }
+
+    private fun setRgb(channel: String, value: Float) {
+        compose.onNodeWithTag("rgb-picker-$channel").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { action -> assertTrue(action(value)) }
+        compose.onNodeWithTag("rgb-picker-$channel-value").performScrollTo().assertTextEquals(value.toInt().toString())
     }
 
     @Test fun sizeDragUpdatesLocallyAndCommitsOnlyOnRelease() {
@@ -174,10 +208,10 @@ class GaugeAppearanceSettingsUiTest {
         }
         confirm.performClick().assertDoesNotExist()
         compose.runOnIdle {
-            assertEquals(listOf(GaugeAppearanceConfig()), commits)
-            assertNull(appearance.value.customColors)
+            assertEquals(listOf(saved.resetSharedAppearance()), commits)
+            assertEquals(custom, appearance.value.customColors)
         }
-        assertPreviews(GaugeAppearanceConfig(), FontFamily.Monospace, FontWeight.Bold)
+        assertPreviews(saved.resetSharedAppearance(), FontFamily.Monospace, FontWeight.Bold)
     }
 
     private fun control(tag: String): SemanticsNodeInteraction {

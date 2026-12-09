@@ -21,20 +21,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -60,7 +57,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nowtuneup.app.domain.model.DashboardWidgetConfig
@@ -96,11 +92,8 @@ internal fun GaugeAppearanceScreen(
     var draft by rememberSaveable(stateSaver = appearanceSaver) { mutableStateOf(appearance.normalized()) }
     var submitted by rememberSaveable(stateSaver = appearanceSaver) { mutableStateOf(draft) }
     var hasLocalEdits by rememberSaveable { mutableStateOf(false) }
-    var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var confirmReset by rememberSaveable { mutableStateOf(false) }
-    var hexEdits by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var canvasHex by rememberSaveable { mutableStateOf("") }
-    var showCanvasCustom by rememberSaveable { mutableStateOf(false) }
+    var canvasPickerOpen by rememberSaveable { mutableStateOf(false) }
     val commit by rememberUpdatedState(onCommit)
 
     fun submit(next: GaugeAppearanceConfig) {
@@ -126,33 +119,32 @@ internal fun GaugeAppearanceScreen(
     }
 
     val chrome = effectiveAppTheme(theme)
-    val customValues = remember(draft.customColors, hexEdits) {
-        draft.customColors?.let { saved -> hexEdits.applyValidColors(saved) }
+    val preview = remember(draft, chrome) {
+        GaugeAppearanceResolver.resolve(draft, chrome)
     }
-    val preview = remember(draft, chrome, customValues) {
-        GaugeAppearanceResolver.resolve(draft.copy(customColors = customValues), chrome)
-    }
-    val swatches = remember(chrome, customValues, preview.colors) {
-        GaugePalette.entries.associateWith { palette ->
-            if (palette == GaugePalette.CUSTOM) customValues ?: preview.colors
-            else GaugeAppearanceResolver.resolve(GaugeAppearanceConfig(palette = palette), chrome).colors
-        }
-    }
-
     fun resetAppearance() {
         confirmReset = false
-        showAdvanced = false
-        hexEdits = arrayListOf()
-        canvasHex = ""
-        showCanvasCustom = false
-        submit(GaugeAppearanceConfig())
+        canvasPickerOpen = false
+        submit(draft.resetSharedAppearance())
+    }
+
+    if (canvasPickerOpen) {
+        RgbColorPickerDialog(
+            title = "พื้นหลังหน้าปัด",
+            initialColor = preview.dashboardBackground,
+            onDismiss = { canvasPickerOpen = false },
+            onConfirm = { color ->
+                submit(draft.copy(dashboardBackground = color))
+                canvasPickerOpen = false
+            },
+        )
     }
 
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
             title = { Text("รีเซ็ตรูปลักษณ์เกจ?") },
-            text = { Text("สีที่กำหนดเองและพื้นหลังหน้าปัดจะกลับไปใช้รูปลักษณ์เริ่มต้น โดยไม่เปลี่ยนโปรไฟล์หรือขนาดเกจ") },
+            text = { Text("คืนค่าฟอนต์ ขนาดตัวเลข น้ำหนัก และพื้นหลังหน้าปัด โดยไม่เปลี่ยนสีของแต่ละเกจหรือโปรไฟล์") },
             confirmButton = {
                 TextButton(::resetAppearance, Modifier.testTag("gauge-appearance-reset-confirm")) { Text("รีเซ็ต") }
             },
@@ -169,7 +161,7 @@ internal fun GaugeAppearanceScreen(
         ) {
             item {
                 NtuScreenHeader(
-                    "Gauge Appearance", "ตั้งค่าพื้นหลังหน้าปัด สีเกจ และตัวเลขร่วมกันทุกโปรไฟล์",
+                    "Gauge Appearance", "ตั้งค่าฟอนต์ ขนาดตัวเลข น้ำหนัก และพื้นหลังหน้าปัดร่วมกัน • สีเกจตั้งค่าในแต่ละ Widget",
                     Modifier.widthIn(max = 680.dp),
                 )
             }
@@ -177,22 +169,9 @@ internal fun GaugeAppearanceScreen(
             item {
                 DashboardBackgroundPanel(
                     draft.dashboardBackground, preview.dashboardBackground,
-                    showCanvasCustom, canvasHex,
-                    onSelect = { color -> submit(draft.copy(dashboardBackground = color)); showCanvasCustom = false; canvasHex = "" },
-                    onToggleCustom = { showCanvasCustom = !showCanvasCustom; canvasHex = "#%06X".format(Locale.ROOT, preview.dashboardBackground and 0xFFFFFFL) },
-                    onHexChange = { canvasHex = it.take(7) },
-                    onApplyCustom = { canvasHex.parseHexColor()?.let { submit(draft.copy(dashboardBackground = it)); showCanvasCustom = false } },
+                    onSelect = { color -> submit(draft.copy(dashboardBackground = color)) },
+                    onCustom = { canvasPickerOpen = true },
                 )
-            }
-            item {
-                AppearancePanel("Color Theme") {
-                    PaletteChoices(draft.palette, swatches) { palette ->
-                        if (palette == GaugePalette.CUSTOM) {
-                            showAdvanced = true
-                            submit(draft.copy(palette = palette, customColors = draft.customColors ?: preview.colors))
-                        } else submit(draft.copy(palette = palette))
-                    }
-                }
             }
             item {
                 AppearancePanel("Number Font") {
@@ -233,31 +212,9 @@ internal fun GaugeAppearanceScreen(
                     WeightChoices(draft.numberWeight) { weight -> submit(draft.copy(numberWeight = weight)) }
                 }
             }
-            if (draft.palette == GaugePalette.CUSTOM && draft.customColors != null) {
-                item {
-                    val saved = checkNotNull(draft.customColors)
-                    val fields = hexEdits.ifEmpty { saved.hexFields() }
-                    CustomColorsPanel(
-                        fields = fields,
-                        expanded = showAdvanced,
-                        onToggle = { showAdvanced = !showAdvanced },
-                        onFieldChange = { index, value ->
-                            hexEdits = ArrayList(fields).apply { set(index, value) }
-                        },
-                        onRestoreDefaults = {
-                            hexEdits = GaugeAppearanceResolver.resolve(GaugeAppearanceConfig(), chrome).colors.hexFields()
-                        },
-                        onApply = {
-                            submit(draft.copy(customColors = customValues ?: saved))
-                            hexEdits = arrayListOf()
-                        },
-                        canApply = customValues != saved && fields.all { it.parseHexColor() != null },
-                    )
-                }
-            }
             item {
                 OutlinedButton(
-                    onClick = { if (draft.customColors != null || draft.dashboardBackground != null) confirmReset = true else resetAppearance() },
+                    onClick = { if (draft != draft.resetSharedAppearance()) confirmReset = true else resetAppearance() },
                     modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth().heightIn(min = 48.dp)
                         .testTag("gauge-appearance-reset"),
                 ) { Text("Reset Gauge Appearance") }
@@ -271,12 +228,8 @@ internal fun GaugeAppearanceScreen(
 private fun DashboardBackgroundPanel(
     selection: Long?,
     resolved: Long,
-    customOpen: Boolean,
-    hex: String,
     onSelect: (Long?) -> Unit,
-    onToggleCustom: () -> Unit,
-    onHexChange: (String) -> Unit,
-    onApplyCustom: () -> Unit,
+    onCustom: () -> Unit,
 ) {
     AppearancePanel("พื้นหลังหน้าปัด · Dashboard Background") {
         Text("พื้นที่ระหว่างเกจทุกโปรไฟล์ ไม่ใช่พื้นหลังตัวเกจ • HUD Projection ใช้สีดำ",
@@ -297,20 +250,10 @@ private fun DashboardBackgroundPanel(
                 )
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(24.dp).background(Color(resolved), MaterialTheme.shapes.small))
-            Text("  #%06X".format(Locale.ROOT, resolved and 0xFFFFFFL), Modifier.weight(1f))
-            TextButton(onClick = onToggleCustom, modifier = Modifier.testTag("dashboard-background-custom")) {
-                Text(if (customOpen) "ปิด" else "กำหนดสีเอง")
-            }
-        }
-        if (customOpen) {
-            OutlinedTextField(value = hex, onValueChange = onHexChange,
-                label = { Text("Hex #RRGGBB") }, singleLine = true,
-                isError = hex.parseHexColor() == null,
-                modifier = Modifier.fillMaxWidth().testTag("dashboard-background-hex"))
-            Button(onClick = onApplyCustom, enabled = hex.parseHexColor() != null,
-                modifier = Modifier.testTag("dashboard-background-apply")) { Text("ใช้สีพื้นหลัง") }
+        OutlinedButton(onClick = onCustom, modifier = Modifier.fillMaxWidth().testTag("dashboard-background-custom")) {
+            ColorPickerSwatch(resolved)
+            Text("เลือกสีพื้นหลัง", Modifier.weight(1f).padding(start = 12.dp))
+            Text("RGB", style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -367,8 +310,8 @@ private fun GaugePreview(config: DashboardWidgetConfig, value: Double, name: Str
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PaletteChoices(
-    selection: GaugePalette,
+internal fun PaletteChoices(
+    selection: GaugePalette?,
     swatches: Map<GaugePalette, GaugeColorScheme>,
     onSelect: (GaugePalette) -> Unit,
 ) {
@@ -379,7 +322,7 @@ private fun PaletteChoices(
                 selected = selected,
                 onClick = { onSelect(palette) },
                 label = { Text(palette.title) },
-                modifier = Modifier.testTag("gauge-appearance-palette-${palette.name}"),
+                modifier = Modifier.testTag("widget-color-palette-${palette.name}"),
                 leadingIcon = { ColorSwatch(swatches.getValue(palette)) },
                 trailingIcon = if (selected) ({ Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }) else null,
             )
@@ -444,49 +387,34 @@ private fun WeightChoices(selection: GaugeNumberWeight, onSelect: (GaugeNumberWe
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CustomColorsPanel(
-    fields: List<String>,
+internal fun CustomColorsPanel(
+    colors: GaugeColorScheme,
     expanded: Boolean,
     onToggle: () -> Unit,
-    onFieldChange: (Int, String) -> Unit,
+    onFieldClick: (GaugeColorField) -> Unit,
     onRestoreDefaults: () -> Unit,
-    onApply: () -> Unit,
-    canApply: Boolean,
 ) {
     NtuPanel(Modifier.widthIn(max = 680.dp).fillMaxWidth()) {
-        TextButton(onClick = onToggle, modifier = Modifier.fillMaxWidth().testTag("gauge-appearance-custom")) {
+        TextButton(onClick = onToggle, modifier = Modifier.fillMaxWidth().testTag("widget-color-custom")) {
             Text("Advanced Custom Colors", Modifier.weight(1f))
             Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null)
         }
         if (expanded) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("ใส่รหัสสี #RRGGBB แล้วกดบันทึกสี", style = MaterialTheme.typography.bodySmall)
-                GaugeColorField.entries.forEachIndexed { index, field ->
-                    val value = fields[index]
-                    val color = value.parseHexColor()
-                    OutlinedTextField(
-                        value = value,
-                        onValueChange = { onFieldChange(index, it) },
-                        label = { Text(field.title) },
-                        modifier = Modifier.fillMaxWidth().testTag("gauge-appearance-custom-${field.name.lowercase(Locale.ROOT)}"),
-                        singleLine = true,
-                        isError = color == null,
-                        supportingText = if (color == null) ({ Text("ใช้ตัวเลขหรือตัวอักษร A–F จำนวน 6 หลัก") }) else null,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
-                        trailingIcon = {
-                            if (color != null) Surface(
-                                modifier = Modifier.size(18.dp), shape = MaterialTheme.shapes.extraSmall, color = Color(color),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            ) {}
-                        },
-                    )
+                Text("แตะช่องสีเพื่อเลือกสีหรือปรับ RGB แล้วกดยืนยัน", style = MaterialTheme.typography.bodySmall)
+                GaugeColorField.entries.forEach { field ->
+                    OutlinedButton(
+                        onClick = { onFieldClick(field) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .testTag("widget-color-custom-${field.name.lowercase(Locale.ROOT)}"),
+                    ) {
+                        ColorPickerSwatch(field.read(colors))
+                        Text(field.title, Modifier.weight(1f).padding(start = 12.dp))
+                        Text("RGB", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onRestoreDefaults, Modifier.testTag("gauge-appearance-custom-restore")) { Text("ใช้สีเริ่มต้น") }
-                    Button(onApply, Modifier.testTag("gauge-appearance-custom-save"), enabled = canApply) { Text("บันทึกสี") }
-                }
+                TextButton(onRestoreDefaults, Modifier.testTag("widget-color-custom-restore")) { Text("ใช้สีเริ่มต้น") }
             }
         }
     }
@@ -512,7 +440,7 @@ private val GaugeNumberFont.detail: String get() = when (this) {
 }
 private val GaugeNumberWeight.title: String get() = name.lowercase(Locale.ROOT).replaceFirstChar { it.uppercaseChar() }
 
-private enum class GaugeColorField(
+internal enum class GaugeColorField(
     val title: String,
     val read: (GaugeColorScheme) -> Long,
     val write: (GaugeColorScheme, Long) -> GaugeColorScheme,
@@ -525,7 +453,7 @@ private enum class GaugeColorField(
     SCALE("Scale", GaugeColorScheme::scale, { scheme, color -> scheme.copy(scale = color) }),
     LABEL("Labels", GaugeColorScheme::label, { scheme, color -> scheme.copy(label = color) }),
     BACKGROUND("Gauge face / พื้นหลังตัวเกจ", GaugeColorScheme::background, { scheme, color -> scheme.copy(background = color) }),
-    BEZEL("Bezel", GaugeColorScheme::bezel, { scheme, color -> scheme.copy(bezel = color) }),
+    BEZEL("Bezel / สีกรอบเกจ", GaugeColorScheme::bezel, { scheme, color -> scheme.copy(bezel = color) }),
     WARNING("Warning", GaugeColorScheme::warning, { scheme, color -> scheme.copy(warning = color) }),
     CRITICAL("Critical", GaugeColorScheme::critical, { scheme, color -> scheme.copy(critical = color) }),
 }
