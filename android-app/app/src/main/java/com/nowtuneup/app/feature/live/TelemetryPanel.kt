@@ -1,7 +1,5 @@
 package com.nowtuneup.app.feature.live
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -12,15 +10,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 
@@ -29,41 +23,18 @@ import kotlin.math.abs
 fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample>, connected: Boolean, source: String,
     inspectionLocked: Boolean = false) {
     val recording by repository.recording.collectAsState()
-    val history by repository.history.collectAsState()
     val storageError by repository.storageError.collectAsState()
     var historyTab by rememberSaveable { mutableStateOf(false) }
     var windowSeconds by rememberSaveable { mutableStateOf(60) }
     var paused by remember { mutableStateOf<List<TelemetrySample>?>(null) }
-    var opened by remember { mutableStateOf<TelemetryRecording?>(null) }
     var selected by remember { mutableStateOf(setOf(0x0D, 0x0C)) }
     var cursor by remember { mutableFloatStateOf(1f) }
-    var pendingDelete by remember { mutableStateOf<LiveSessionSummary?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var exportingId by rememberSaveable { mutableStateOf<String?>(null) }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        val id = exportingId
-        exportingId = null
-        if (uri != null && id != null) scope.launch {
-            message = runCatching { withContext(Dispatchers.IO) {
-                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { check(repository.exportRecording(id, it)) { "Recording file unavailable" } }
-                    ?: error("Unable to open CSV destination")
-            }; "CSV exported" }.getOrElse { "Export failed: ${it.message}" }
-        }
-    }
-    pendingDelete?.takeUnless { inspectionLocked }?.let { summary ->
-        AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Delete recording?") },
-            text = { Text("This removes the local recording and its samples.") },
-            confirmButton = { TextButton(onClick = { repository.delete(summary); opened = null; pendingDelete = null }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Keep") } })
-    }
     LaunchedEffect(inspectionLocked) {
-        if (inspectionLocked) { historyTab = false; paused = null; opened = null; cursor = 1f; pendingDelete = null }
+        if (inspectionLocked) { historyTab = false; paused = null; cursor = 1f }
     }
     val showHistory = historyTab && !inspectionLocked
     val liveWindow = remember(live, windowSeconds) { telemetryWindow(live, windowSeconds) }
-    val samples = if (showHistory) opened?.samples.orEmpty() else if (inspectionLocked) liveWindow else paused ?: liveWindow
+    val samples = if (showHistory) emptyList() else if (inspectionLocked) liveWindow else paused ?: liveWindow
     val available = remember(samples) { samples.distinctBy { it.pid } }
     val firstTime = samples.minOfOrNull { it.sourceTimeNanos } ?: 0L
     val endTime = samples.maxOfOrNull { it.sourceTimeNanos } ?: firstTime
@@ -75,7 +46,7 @@ fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample
             FilterChip(selected = showHistory, enabled = !inspectionLocked, onClick = { historyTab = true; cursor = 1f }, label = { Text("Recordings") }, modifier = Modifier.testTag("telemetry-recordings-tab"))
         }
         if (inspectionLocked) Text("โหมดขับรถ: บันทึกได้ แต่การตรวจสอบย้อนหลังถูกปิด", style = MaterialTheme.typography.bodySmall)
-        val displayedSource = if (showHistory) opened?.dataSource ?: source else source
+        val displayedSource = source
         Text(if (displayedSource.contains("MOCK")) "SIMULATED SOURCE — not vehicle measurements" else "Source: $displayedSource · observed OBD responses", style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = !recording.saving && !recording.preparing && (connected || recording.active), onClick = {
@@ -85,7 +56,6 @@ fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample
         }
         Text(if (recording.active) "Recording ${recording.readingFrames} queued source samples · limit 250,000 / 4 h" else if (recording.saving) "Saving committed samples…" else "Local recordings · newest 20 retained · storage cap 256 MiB", style = MaterialTheme.typography.bodySmall)
         storageError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         if (!showHistory) {
             Text("ช่วงเวลาที่มีข้อมูลในหน่วยความจำ (สูงสุด 1,200 ตัวอย่างรวมทุก PID)", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -95,10 +65,7 @@ fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample
                 }
             }
         }
-        if (showHistory && opened != null && (opened?.totalSampleCount ?: 0) > samples.size) {
-            Text("Preview: latest ${samples.size} of ${opened?.totalSampleCount} samples. CSV includes the complete recording.", style = MaterialTheme.typography.bodySmall)
-        }
-        if (!showHistory || opened != null) {
+        if (!showHistory) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             available.forEach { signal -> FilterChip(selected = signal.pid in selected, enabled = !inspectionLocked, onClick = {
                 selected = if (signal.pid in selected) selected - signal.pid else (selected + signal.pid).takeLastSet(4)
@@ -125,33 +92,16 @@ fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample
             Text(String.format(Locale.US, "Cursor %.3f s · time axis 0–%.3f s · gaps >1.5 s break the curve", (inspectTime-firstTime)/1e9, span/1e9), style = MaterialTheme.typography.bodySmall)
         }
         }
-        if (showHistory) {
-        Text("Recording history", style = MaterialTheme.typography.titleMedium)
-        if (history.isEmpty()) Text("No saved recordings")
-        history.forEach { summary ->
-            HorizontalDivider()
-            Text("${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(summary.startedAtMillis))} · ${summary.durationMillis / 1000}s · ${summary.metrics.size} signals")
-            summary.stopReason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (summary.recordingId != null) {
-                    TextButton(enabled = !recording.active && !recording.saving && !recording.preparing, onClick = { scope.launch { opened = repository.loadRecording(summary.recordingId); cursor = 1f; if(opened == null) message = "Recording file unavailable" } }) { Text("Open") }
-                    TextButton(enabled = !recording.active && !recording.saving && !recording.preparing, onClick = {
-                        exportingId = summary.recordingId
-                        export.launch("NowTuneUp-${summary.recordingId}.csv")
-                    }) { Text("Export CSV") }
-                } else Text("Legacy summary · no raw samples", style = MaterialTheme.typography.bodySmall)
-                TextButton(enabled = !recording.active && !recording.saving && !recording.preparing, onClick = { pendingDelete = summary }) { Text("Delete") }
-            }
-        }
-        }
+        if (showHistory) HistoricalSessionsPanel(repository, inspectionLocked)
+
     }
 }
 
 private fun <T> Set<T>.takeLastSet(count: Int) = toList().takeLast(count).toSet()
 
 @Composable
-private fun SignalPlot(samples: List<TelemetrySample>, first: Long, span: Long, cursor: Long, unit: String) {
-    val values = samples.mapNotNull { it.value }
+internal fun SignalPlot(samples: List<TelemetrySample>, first: Long, span: Long, cursor: Long, unit: String) {
+    val values = samples.filter { it.quality == SampleQuality.VALID }.mapNotNull { it.value?.takeIf(Double::isFinite) }
     val minimum = values.minOrNull() ?: 0.0
     val maximum = (values.maxOrNull() ?: 1.0).coerceAtLeast(minimum + 0.1)
     val color = MaterialTheme.colorScheme.primary
@@ -162,7 +112,7 @@ private fun SignalPlot(samples: List<TelemetrySample>, first: Long, span: Long, 
         var previous: TelemetrySample? = null
         samples.forEach { sample ->
             val value = sample.value
-            if (value == null || sample.quality != SampleQuality.VALID) previous = null
+            if (value == null || !value.isFinite() || sample.quality != SampleQuality.VALID) previous = null
             else {
                 val x = ((sample.sourceTimeNanos - first).toDouble() / span * size.width).toFloat()
                 val y = (size.height * (1 - (value - minimum) / (maximum - minimum))).toFloat()

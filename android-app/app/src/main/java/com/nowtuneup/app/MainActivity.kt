@@ -16,7 +16,7 @@ import com.nowtuneup.app.ui.navigation.AppDestination
 import com.nowtuneup.app.ui.navigation.AppNavigationRail
 import com.nowtuneup.app.ui.vehicle.GarageScreen
 import com.nowtuneup.app.ui.dashboard.WorkspaceManagerScreen
-import com.nowtuneup.app.feature.timeslip.PerformanceHistoryScreen
+import com.nowtuneup.app.ui.screens.HistoryWorkspace
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.horizontalScroll
@@ -409,7 +409,7 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                                     AppDestination.PERFORMANCE -> TimeSlipScreen(viewModel,
                                         onOpenHistory = { select(AppDestination.HISTORY) },
                                         onSessionActiveChange = { performanceActive = it })
-                                    AppDestination.HISTORY -> PerformanceHistoryScreen(viewModel, onStartPerformance = { select(AppDestination.PERFORMANCE) })
+                                    AppDestination.HISTORY -> HistoryWorkspace(viewModel, onStartPerformance = { select(AppDestination.PERFORMANCE) })
                                     AppDestination.GARAGE -> GarageScreen(viewModel,
                                         onManageVehicles = { open(AppPage.VEHICLES) },
                                         onConnection = { open(AppPage.CONNECTION) },

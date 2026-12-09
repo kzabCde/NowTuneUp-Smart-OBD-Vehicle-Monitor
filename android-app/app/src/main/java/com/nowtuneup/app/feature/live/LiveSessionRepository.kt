@@ -337,6 +337,18 @@ class LiveSessionRepository @Inject constructor(
         synchronized(storageLock) { runCatching { chunks.preview(id) ?: readLegacy(id) }.getOrNull() }
     }
 
+    internal suspend fun loadHistoricalPage(id: String, index: Int): HistoricalPage? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (!id.matches(Regex("[a-f0-9-]{36}"))) return@withContext null
+            synchronized(storageLock) {
+                runCatching {
+                    chunks.page(id, index) ?: readLegacy(id)?.let { raw ->
+                        historicalPage(index, raw.dataSource, raw.samples.size) { visit -> raw.samples.forEach(visit) }
+                    }
+                }.getOrNull()
+            }
+        }
+
     suspend fun exportRecording(id: String, writer: Writer): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         if (!id.matches(Regex("[a-f0-9-]{36}"))) return@withContext false
         synchronized(storageLock) {

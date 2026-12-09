@@ -99,6 +99,13 @@ internal class ChunkRecordingStore(
         }
     }
 
+    fun page(id: String, index: Int): HistoricalPage? {
+        val manifest = manifest(id) ?: return null
+        return historicalPage(index, manifest.dataSource, manifest.summary.readingFrames) { visit ->
+            forEachSample(id, visit)
+        }
+    }
+
     fun preview(id: String): TelemetryRecording? {
         val manifest = manifest(id) ?: return null
         val samples = ArrayDeque<TelemetrySample>()

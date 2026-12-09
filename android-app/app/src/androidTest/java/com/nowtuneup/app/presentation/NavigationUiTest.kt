@@ -71,6 +71,17 @@ class DashboardNavigationUiTest {
         compose.onNodeWithTag("driving-telemetry-workspace").assertDoesNotExist()
     }
 
+    @Test fun historyOffersDrivingSessionsWithoutOpeningLiveTelemetry() {
+        compose.onNodeWithContentDescription("History").performClick()
+        compose.onNodeWithTag("history-performance-tab").assertIsSelected()
+        compose.onNodeWithTag("history-driving-tab").performClick()
+        compose.onNodeWithTag("historical-sessions").assertIsDisplayed()
+        compose.onNodeWithTag("driving-telemetry-workspace").assertDoesNotExist()
+        compose.onNodeWithTag("history-performance-tab").performClick()
+        compose.onNodeWithTag("history-performance-tab").assertIsSelected()
+        compose.onNodeWithTag("historical-sessions").assertDoesNotExist()
+    }
+
     @Test fun gaugeAppearanceIsASettingsPageAndSurvivesActivityRecreation() {
         compose.onNodeWithContentDescription("Settings").performClick().assertIsSelected()
         compose.onNodeWithText("รูปลักษณ์").performClick()
