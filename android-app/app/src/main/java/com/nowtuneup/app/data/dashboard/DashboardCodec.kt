@@ -94,6 +94,7 @@ object DashboardCodec {
                 (widget.shiftLight?.let { canConfigureShiftLight && it.valid() } ?: true) &&
                 (!legacyShiftLight || widget.pid == StandardPids.ENGINE_RPM) &&
                 ringIsValid &&
+                (widget.gaugeColors?.isValid() ?: true) &&
                 scaleIsValid
         }) { "Invalid widget configuration" }
     }

@@ -132,7 +132,7 @@ class GaugeEditorAppearanceNavigationUiTest {
         compose.onNodeWithTag("gauge-editor-appearance").performScrollTo().performClick()
         compose.onNodeWithText("Widget Properties").assertDoesNotExist()
         compose.onNodeWithTag("gauge-appearance-settings").assertIsDisplayed()
-        val cyan = "gauge-appearance-palette-CYAN"
+        val cyan = "gauge-appearance-font-CLASSIC"
         compose.onNodeWithTag("gauge-appearance-list", useUnmergedTree = true)
             .performScrollToNode(hasTestTag(cyan))
         compose.onNodeWithTag(cyan, useUnmergedTree = true).performClick().assertIsSelected()
@@ -141,7 +141,8 @@ class GaugeEditorAppearanceNavigationUiTest {
         compose.onNodeWithText("Widget Properties").assertExists()
         compose.runOnIdle {
             assertNull("Changing global appearance must not save dashboard edits", saved)
-            assertEquals(GaugePalette.CYAN, appearance.value.palette)
+            assertEquals(com.nowtuneup.app.domain.model.GaugeNumberFont.CLASSIC, appearance.value.numberFont)
+            assertEquals(GaugePalette.GRAPHITE_BLUE, appearance.value.palette)
         }
 
         editorField("ชื่อ Widget").assertTextContains(title)
@@ -249,6 +250,44 @@ class GaugeEditorAppearanceNavigationUiTest {
             assertEquals(chart.copy(type = com.nowtuneup.app.domain.model.DashboardWidgetType.DIGITAL,
                 digitalRing = DigitalRingConfig()), checkNotNull(saved).portrait.widgets.single())
             assertEquals(profile.landscape, checkNotNull(saved).landscape)
+        }
+    }
+
+    @Test fun colorsAreLocalToOneWidgetAndCancelDoesNotChangeOtherWidgets() {
+        val original = DashboardDefaults.newProfile(id = "local-colors", name = "Local colors")
+        val rpm = DashboardDefaults.widgetCatalog.first { it.pid == 0x0C }.copy(id = "color-rpm", title = "Color RPM")
+        val speed = DashboardDefaults.widgetCatalog.first { it.pid == 0x0D }.copy(id = "color-speed", title = "Color Speed",
+            canvasX = 6)
+        val profile = original.copy(portrait = original.portrait.copy(widgets = listOf(rpm, speed)))
+        val global = GaugeAppearanceConfig(palette = GaugePalette.AMBER)
+        val fallback = com.nowtuneup.app.domain.model.GaugeAppearanceResolver.resolve(global, GraphiteTheme).colors
+        var saved: DashboardConfig? = null
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true, gaugeAppearance = global) {
+                DashboardEditor(profile, false, { saved = it }, {})
+            }
+        }
+        val row = hasText(rpm.title) and hasClickAction() and hasAnySibling(hasText("ขึ้น"))
+        compose.onNodeWithTag("hud-editor-list").performScrollToNode(row)
+        compose.onNode(row).performClick()
+        compose.onNodeWithTag("widget-color-custom").performScrollTo().performClick()
+        compose.onNodeWithTag("widget-color-custom-bezel").performScrollTo().performClick()
+        compose.onNodeWithTag("rgb-preset-4").performScrollTo().performClick()
+        compose.onNodeWithTag("rgb-picker-cancel").performClick()
+        compose.onNodeWithTag("widget-color-custom-background").performScrollTo().performClick()
+        compose.onNodeWithTag("rgb-preset-0").performScrollTo().performClick()
+        compose.onNodeWithTag("rgb-picker-confirm").performClick()
+        compose.onNodeWithTag("widget-color-custom-bezel").performScrollTo().performClick()
+        compose.onNodeWithTag("rgb-preset-5").performScrollTo().performClick()
+        compose.onNodeWithTag("rgb-picker-confirm").performClick()
+        compose.onNodeWithText("ใช้การตั้งค่า").performClick()
+        compose.onNodeWithText("บันทึก").performClick()
+        compose.runOnIdle {
+            val result = checkNotNull(saved)
+            assertEquals(rpm.copy(gaugeColors = fallback.copy(background = 0xFF000000L, bezel = 0xFFFF8A00L)),
+                result.portrait.widgets.first { it.id == rpm.id })
+            assertEquals(speed, result.portrait.widgets.first { it.id == speed.id })
+            assertEquals(profile.landscape, result.landscape)
         }
     }
 

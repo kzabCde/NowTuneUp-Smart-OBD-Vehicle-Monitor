@@ -37,6 +37,7 @@ val DaylightTheme = ThemeConfig(
 
 private val defaultGaugeAppearance = GaugeAppearanceResolver.resolve(GaugeAppearanceConfig(), GraphiteTheme)
 internal val LocalGaugeAppearance = compositionLocalOf { defaultGaugeAppearance }
+internal val LocalEffectiveTheme = compositionLocalOf { GraphiteTheme }
 
 private val legacyGraphite = ThemeConfig(
     name = "Graphite", primary = 0xFF52FF8A, secondary = 0xFFFFC66D,
@@ -118,6 +119,7 @@ fun NtuTheme(
     CompositionLocalProvider(
         LocalNtuReduceMotion provides reduceMotion,
         LocalGaugeAppearance provides gauges,
+        LocalEffectiveTheme provides chrome,
     ) {
         MaterialTheme(
             colorScheme = scheme,

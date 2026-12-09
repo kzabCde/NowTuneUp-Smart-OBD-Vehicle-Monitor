@@ -80,7 +80,8 @@ internal fun PrimaryGauge(
     valueText: String,
     modifier: Modifier,
 ) {
-    val appearance = LocalGaugeAppearance.current
+    val sharedAppearance = LocalGaugeAppearance.current
+    val appearance = remember(sharedAppearance, config.gaugeColors) { sharedAppearance.forWidget(config) }
     val style = remember(appearance) { GaugeAppearance(appearance) }
     val zones = remember(config, binding.minimum, binding.maximum, style) { gaugeZones(config, binding, style) }
     val measuredProgress = binding.value?.let { binding.fraction(it) }

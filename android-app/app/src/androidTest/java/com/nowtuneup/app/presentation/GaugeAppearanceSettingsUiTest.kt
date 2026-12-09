@@ -41,9 +41,8 @@ class GaugeAppearanceSettingsUiTest {
         }
 
         assertPreviews(persisted.value, FontFamily.Monospace, FontWeight.Bold)
-        control("gauge-appearance-palette-CYAN").performClick().assertIsSelected()
-        val cyan = GaugeAppearanceConfig(palette = GaugePalette.CYAN)
-        assertPreviews(cyan, FontFamily.Monospace, FontWeight.Bold)
+        compose.onNodeWithTag("gauge-appearance-palette-CYAN").assertDoesNotExist()
+        val cyan = GaugeAppearanceConfig()
 
         val classicTag = "gauge-appearance-font-CLASSIC"
         control(classicTag)
@@ -61,7 +60,7 @@ class GaugeAppearanceSettingsUiTest {
         assertPreviews(saved, FontFamily.Serif, FontWeight.Medium)
 
         compose.runOnIdle {
-            assertEquals(listOf(cyan, classicCyan, saved), commits)
+            assertEquals(listOf(classicCyan, saved), commits)
             assertEquals(GaugeAppearanceConfig(), persisted.value)
             // Simulate the host's persistence echo after the settings destination is closed.
             showing.value = false
@@ -71,10 +70,9 @@ class GaugeAppearanceSettingsUiTest {
         compose.runOnIdle { showing.value = true }
 
         assertPreviews(saved, FontFamily.Serif, FontWeight.Medium)
-        control("gauge-appearance-palette-CYAN").assertIsSelected()
         control(classicTag).assertIsSelected()
         control("gauge-appearance-weight-MEDIUM").assertIsSelected()
-        compose.runOnIdle { assertEquals(3, commits.size) }
+        compose.runOnIdle { assertEquals(2, commits.size) }
     }
 
     @Test fun canvasBackgroundIsGlobalAndIndependentFromGaugeFace() {
@@ -127,26 +125,6 @@ class GaugeAppearanceSettingsUiTest {
         compose.onNodeWithTag("rgb-picker-green-value").performScrollTo().assertTextEquals("123")
         compose.onNodeWithTag("rgb-picker-blue-value").performScrollTo().assertTextEquals("210")
         compose.onNodeWithTag("rgb-picker-cancel").performClick()
-    }
-
-    @Test fun gaugeColorPickerPreservesOtherFieldsAndCanvas() {
-        val base = GaugeAppearanceResolver.resolve(GaugeAppearanceConfig(), GraphiteTheme).colors
-        val initial = GaugeAppearanceConfig(palette = GaugePalette.CUSTOM, customColors = base,
-            dashboardBackground = 0xFF123456L, numberScalePercent = 125)
-        val saved = mutableStateOf(initial)
-        val commits = mutableListOf<GaugeAppearanceConfig>()
-        compose.setContent {
-            NtuTheme(GraphiteTheme, reduceMotion = true) {
-                GaugeAppearanceScreen(saved.value, GraphiteTheme, onCommit = { commits += it; saved.value = it })
-            }
-        }
-        control("gauge-appearance-custom").performClick()
-        control("gauge-appearance-custom-numeric_value").performClick()
-        compose.onNodeWithTag("rgb-preset-3").performScrollTo().performClick()
-        compose.onNodeWithTag("rgb-picker-confirm").performClick()
-        compose.runOnIdle {
-            assertEquals(listOf(initial.copy(customColors = base.copy(numericValue = 0xFFFFFFFFL))), commits)
-        }
     }
 
     private fun setRgb(channel: String, value: Float) {
@@ -230,10 +208,10 @@ class GaugeAppearanceSettingsUiTest {
         }
         confirm.performClick().assertDoesNotExist()
         compose.runOnIdle {
-            assertEquals(listOf(GaugeAppearanceConfig()), commits)
-            assertNull(appearance.value.customColors)
+            assertEquals(listOf(saved.resetSharedAppearance()), commits)
+            assertEquals(custom, appearance.value.customColors)
         }
-        assertPreviews(GaugeAppearanceConfig(), FontFamily.Monospace, FontWeight.Bold)
+        assertPreviews(saved.resetSharedAppearance(), FontFamily.Monospace, FontWeight.Bold)
     }
 
     private fun control(tag: String): SemanticsNodeInteraction {

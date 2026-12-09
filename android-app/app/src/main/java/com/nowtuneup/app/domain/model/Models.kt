@@ -313,6 +313,8 @@ data class DashboardWidgetConfig(
     val threshold: WarningThreshold = WarningThreshold(),
     val digitalRing: DigitalRingConfig? = null,
     val shiftLight: ShiftLightConfig? = null,
+    // Null uses the retained legacy palette. Explicit colors belong only to this widget/layout.
+    val gaugeColors: GaugeColorScheme? = null,
 )
 
 data class DashboardLayout(

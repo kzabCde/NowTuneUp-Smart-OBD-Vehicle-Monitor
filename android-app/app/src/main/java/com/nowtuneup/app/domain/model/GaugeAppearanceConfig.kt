@@ -35,6 +35,14 @@ data class GaugeAppearanceConfig(
     // Null follows app theme. Legacy per-layout backgrounds are retained but not rendered.
     val dashboardBackground: Long? = null,
 ) {
+    /** Reset shared typography and canvas only. Never change the legacy gauge-color fallback. */
+    fun resetSharedAppearance(): GaugeAppearanceConfig = copy(
+        numberFont = GaugeNumberFont.TECHNICAL,
+        numberScalePercent = 100,
+        numberWeight = GaugeNumberWeight.BOLD,
+        dashboardBackground = null,
+    )
+
     fun normalized(): GaugeAppearanceConfig {
         if (schemaVersion != SCHEMA_VERSION) return GaugeAppearanceConfig()
         val validColors = customColors?.takeIf { it.isValid() }
@@ -59,6 +67,10 @@ data class ResolvedGaugeAppearance(
     val numberWeight: GaugeNumberWeight,
     val dashboardBackground: Long = 0xFF0B0D10,
 ) {
+    /** A widget's colors override only colors, never shared typography or canvas. */
+    fun forWidget(widget: DashboardWidgetConfig): ResolvedGaugeAppearance =
+        widget.gaugeColors?.takeIf { it.isValid() }?.let { copy(colors = it) } ?: this
+
     /** Mirrored projection needs a black canvas; regular dashboards and editor share global color. */
     fun canvasBackground(hudProjection: Boolean = false): Long =
         if (hudProjection) 0xFF000000 else dashboardBackground
