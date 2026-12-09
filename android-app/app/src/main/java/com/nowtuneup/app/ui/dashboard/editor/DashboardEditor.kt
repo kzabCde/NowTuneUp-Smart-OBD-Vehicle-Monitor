@@ -69,6 +69,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.nowtuneup.app.data.dashboard.DashboardCodec
 import com.nowtuneup.app.data.dashboard.DashboardDefaults
+import com.nowtuneup.app.data.dashboard.changeGaugePresentation
+import com.nowtuneup.app.data.dashboard.presentationLabel
+import com.nowtuneup.app.domain.model.DigitalRingConfig
 import com.nowtuneup.app.data.dashboard.removeWidget
 import com.nowtuneup.app.data.dashboard.moveWidget
 import com.nowtuneup.app.data.dashboard.resizeWidget
@@ -363,7 +366,12 @@ fun DashboardEditor(
                 activeLayout.widgets.sortedBy { it.zIndex }.forEach { widget ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { editWidget(widget.id) }, modifier = Modifier.weight(1f)) {
-                            Text(widget.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(widget.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(widget.type.presentationLabel(), style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("widget-type-${widget.id}"))
+                            }
                         }
                         TextButton(onClick = { commit(draft.withLayout(orientation, activeLayout.moveWidget(widget.id, -1))) }) { Text("ขึ้น") }
                         TextButton(onClick = { commit(draft.withLayout(orientation, activeLayout.moveWidget(widget.id, 1))) }) { Text("ลง") }
@@ -703,6 +711,8 @@ private fun WidgetPropertiesSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("Widget Properties", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+                Text(draft.type.presentationLabel(), style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.testTag("gauge-editor-current-type"))
 
                 if (draft.pid >= 0) {
                     SheetTitle("รูปแบบเกจ")
@@ -711,8 +721,9 @@ private fun WidgetPropertiesSheet(
                             val shownType = candidate in primaryGaugeTypes && presentation == candidate.primaryGaugePresentation()
                             FilterChip(
                                 selected = draft.type == candidate || shownType,
-                                onClick = { draft = draft.copy(type = candidate) },
+                                onClick = { draft = draft.changeGaugePresentation(candidate) },
                                 label = { Text(candidate.label()) },
+                                modifier = Modifier.testTag("gauge-editor-type-${candidate.name}"),
                             )
                         }
                     }
@@ -722,13 +733,17 @@ private fun WidgetPropertiesSheet(
                     Text("ตัวอย่างเกจ · ค่าสาธิต", style = MaterialTheme.typography.labelMedium)
                     Box(Modifier.fillMaxWidth().height(192.dp), contentAlignment = Alignment.Center) {
                         val sampleRpm = previewRpm(preview)
-                        DashboardWidgetView(
-                            config = preview,
-                            reading = previewReading(preview, sampleRpm),
-                            reduceMotion = true,
-                            dtcCount = null,
-                            shiftRpm = sampleRpm,
-                        )
+                        key(presentation) {
+                            Box(Modifier.fillMaxSize().testTag("gauge-editor-preview-${presentation?.name}")) {
+                                DashboardWidgetView(
+                                    config = preview,
+                                    reading = previewReading(preview, sampleRpm),
+                                    reduceMotion = true,
+                                    dtcCount = null,
+                                    shiftRpm = sampleRpm,
+                                )
+                            }
+                        }
                     }
                     SectionTitle("Gauge Appearance", "เกจนี้ใช้รูปลักษณ์ที่กำหนดไว้สำหรับเกจทุกตัว")
                     if (onOpenGaugeAppearance != null) {
@@ -741,11 +756,18 @@ private fun WidgetPropertiesSheet(
 
                 HorizontalDivider()
                 SheetTitle("เซ็นเซอร์")
+                if (draft.pid >= 0) {
+                    val sourceName = DashboardDefaults.widgetCatalog.firstOrNull { it.pid == draft.pid }?.title
+                        ?: "PID %02X".format(draft.pid)
+                    Text("ข้อมูล: $sourceName", style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("gauge-editor-current-sensor"))
+                }
                 OutlinedTextField(
                     value = draft.title,
                     onValueChange = { draft = draft.copy(title = it.take(40)) },
                     label = { Text("ชื่อ Widget") },
-                    modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text("ชื่อที่แสดงบนเกจ ไม่เปลี่ยนเมื่อสลับรูปแบบ") },
+                    modifier = Modifier.fillMaxWidth().testTag("gauge-editor-widget-name"),
                     singleLine = true,
                 )
 
@@ -863,6 +885,8 @@ private fun WidgetPropertiesSheet(
                     val ring = draft.digitalRing
                     if (ring == null) {
                         Text("จำนวนแถบ · อัตโนมัติ", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = { draft = draft.copy(digitalRing = DigitalRingConfig()) },
+                            modifier = Modifier.testTag("gauge-editor-enable-segments")) { Text("กำหนดจำนวนแถบ") }
                     } else {
                         FilterChip(
                             selected = ring.showScaleLabels,
@@ -992,9 +1016,8 @@ private fun createWidgetFromSource(
     val height = size.second.coerceAtMost(layout.rows)
     val position = findOpenPosition(layout, width, height)
     val topZ = (layout.widgets.maxOfOrNull { it.zIndex } ?: -1) + 1
-    return source.copy(
+    return source.changeGaugePresentation(type).copy(
         id = "${source.id}-${java.util.UUID.randomUUID()}",
-        type = type,
         canvasX = position.first,
         canvasY = position.second,
         canvasWidth = width,
@@ -1104,10 +1127,10 @@ private fun EditorOrientation.label(): String = when (this) {
 private fun DashboardWidgetType.label(): String = when (this) {
     DashboardWidgetType.SHIFT_LIGHT -> "Shift Light"
     DashboardWidgetType.DIGITAL -> "เกจตัวเลข"
-    DashboardWidgetType.DIGITAL_RING -> "วงแหวน"
+    DashboardWidgetType.DIGITAL_RING -> "เกจตัวเลข"
     DashboardWidgetType.ANALOG -> "เกจเข็ม"
-    DashboardWidgetType.MINI_GAUGE -> "เกจเล็ก"
-    DashboardWidgetType.PROGRESS -> "แถบค่า"
+    DashboardWidgetType.MINI_GAUGE -> "เกจเข็ม"
+    DashboardWidgetType.PROGRESS -> "เกจตัวเลข"
     DashboardWidgetType.LINE_CHART -> "กราฟสด"
     DashboardWidgetType.DTC_CARD -> "DTC Status"
 }

@@ -169,6 +169,45 @@ class GaugeEditorAppearanceNavigationUiTest {
         }
     }
 
+    @Test fun switchingTypeUpdatesNameAndPreviewWithoutRenamingSensorOrChangingGeometry() {
+        val original = DashboardDefaults.newProfile(id = "type-switch", name = "Type switch")
+        val gauge = DashboardDefaults.widgetCatalog.first { it.pid == 0x0C }.copy(
+            id = "switch-rpm", title = "My RPM", digitalRing = null, canvasX = 2, canvasY = 3,
+        )
+        val profile = original.copy(portrait = original.portrait.copy(widgets = listOf(gauge)))
+        var saved: DashboardConfig? = null
+        compose.setContent {
+            NtuTheme(GraphiteTheme, reduceMotion = true) {
+                DashboardEditor(profile, false, { saved = it }, {})
+            }
+        }
+        val widgetRow = hasText(gauge.title) and hasClickAction() and hasAnySibling(hasText("ขึ้น"))
+        compose.onNodeWithTag("hud-editor-list").performScrollToNode(widgetRow)
+        compose.onNode(widgetRow).performClick()
+        compose.onNodeWithTag("gauge-editor-current-type").assertTextEquals("Analog Gauge")
+        compose.onNodeWithTag("gauge-editor-preview-DIAL").assertExists()
+        compose.onNodeWithTag("gauge-editor-type-DIGITAL").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag("gauge-editor-current-type").assertTextEquals("Digital Gauge")
+        compose.onNodeWithTag("gauge-editor-preview-DIGITAL").assertExists()
+        compose.onNodeWithTag("gauge-editor-preview-DIAL").assertDoesNotExist()
+        editorField("ชื่อ Widget").assertTextContains(gauge.title)
+        compose.onNodeWithTag("gauge-editor-segment-count").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { change -> assertTrue(change(48f)) }
+        compose.onNodeWithTag("gauge-editor-type-ANALOG").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag("gauge-editor-current-type").assertTextEquals("Analog Gauge")
+        compose.onNodeWithTag("gauge-editor-type-DIGITAL").performScrollTo().performClick()
+        compose.onNodeWithText("จำนวนแถบ 48").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("ใช้การตั้งค่า").performClick()
+        compose.onNodeWithText("บันทึก").performClick()
+        compose.runOnIdle {
+            assertEquals(gauge.copy(
+                type = com.nowtuneup.app.domain.model.DashboardWidgetType.DIGITAL,
+                digitalRing = DigitalRingConfig(segmentCount = 48),
+            ), checkNotNull(saved).portrait.widgets.single())
+            assertEquals(profile.landscape, checkNotNull(saved).landscape)
+        }
+    }
+
     private fun editorField(label: String): SemanticsNodeInteraction =
         compose.onNode(hasText(label) and hasSetTextAction()).performScrollTo()
 
