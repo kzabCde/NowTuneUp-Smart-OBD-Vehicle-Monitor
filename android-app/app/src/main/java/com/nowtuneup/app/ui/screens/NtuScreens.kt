@@ -84,15 +84,12 @@ interface NtuToolsEntryPoint {
 }
 
 @Composable
-fun LiveDataScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit) {
+fun LiveDataScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit, onOpenTelemetry: () -> Unit = {}) {
     val readings by viewModel.readings.collectAsState()
     val connectionState by viewModel.connection.collectAsState()
     val connectionUi by viewModel.connectionUiState.collectAsState()
     val health by viewModel.adapterHealth.collectAsState()
     val turboQuality by viewModel.turboQuality.collectAsState()
-    val context = LocalContext.current
-    val tools = remember(context) { EntryPointAccessors.fromApplication(context.applicationContext, NtuToolsEntryPoint::class.java) }
-    val liveRepository = remember(tools) { tools.liveSessionRepository() }
     var query by rememberSaveable { mutableStateOf("") }
     val preferences by viewModel.dashboardPreferences.collectAsState()
     var showUnsupported by rememberSaveable { mutableStateOf(false) }
@@ -119,8 +116,9 @@ fun LiveDataScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit) {
             }
         }
         item {
-            val telemetrySamples by liveRepository.samples.collectAsState()
-            com.nowtuneup.app.feature.live.TelemetryPanel(liveRepository, telemetrySamples, connectionState == ConnectionState.CONNECTED, connectionUi.transportType.name)
+            OutlinedButton(onClick = onOpenTelemetry, modifier = Modifier.fillMaxWidth()) {
+                Text("เปิด Driving Telemetry")
+            }
         }
         if (ecuConnected) {
             item {
@@ -380,7 +378,7 @@ fun SettingsScreen(
                 item { OutlinedButton(onClick = { shareText(context, "NowTuneUp diagnostic report", viewModel.exportDiagnosticLogs()) }, modifier = Modifier.fillMaxWidth()) { Text("ส่งรายงานระบบปัจจุบัน") } }
                 item { OutlinedButton(onClick = { shareText(context, "NowTuneUp last session report", viewModel.exportLastSessionReport()) }, modifier = Modifier.fillMaxWidth()) { Text("ส่งรายงาน Session ล่าสุด") } }
                 item { TextButton(onClick = { confirmClearLogs = true }) { Text("ลบบันทึกการเชื่อมต่อ…") } }
-                item { Text("จัดการและส่งออก telemetry จากหน้าข้อมูลสด ลบผลทดสอบเป็นรายรายการจาก History", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                item { Text("จัดการและส่งออก telemetry จาก Driving Telemetry ลบผลทดสอบเป็นรายรายการจาก History", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             SettingsGroup.ABOUT -> {
                 item { SettingsSection("NowTuneUp", "Professional automotive technology · local-first") }

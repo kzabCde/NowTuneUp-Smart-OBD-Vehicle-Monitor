@@ -58,6 +58,19 @@ class DashboardNavigationUiTest {
         compose.onNodeWithContentDescription("กลับ").assertDoesNotExist()
     }
 
+    @Test fun telemetryIsSeparateFromLiveDataAndCanOpenSavedRecordingsOffline() {
+        compose.onNodeWithText("ข้อมูลสด").performClick()
+        compose.onNodeWithTag("telemetry-live-tab").assertDoesNotExist()
+        compose.onNodeWithText("เปิด Driving Telemetry").performClick()
+        compose.onNodeWithTag("driving-telemetry-workspace").assertIsDisplayed()
+        compose.onNodeWithTag("telemetry-recordings-tab").performClick()
+        compose.onNodeWithTag("telemetry-recordings-tab").assertIsSelected()
+        compose.onNodeWithText("Recording history").assertExists()
+        compose.onNodeWithContentDescription("กลับ").performClick()
+        compose.onNodeWithText("เปิด Driving Telemetry").assertIsDisplayed()
+        compose.onNodeWithTag("driving-telemetry-workspace").assertDoesNotExist()
+    }
+
     @Test fun gaugeAppearanceIsASettingsPageAndSurvivesActivityRecreation() {
         compose.onNodeWithContentDescription("Settings").performClick().assertIsSelected()
         compose.onNodeWithText("รูปลักษณ์").performClick()

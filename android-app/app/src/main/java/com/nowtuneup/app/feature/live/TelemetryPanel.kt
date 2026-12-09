@@ -13,6 +13,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -24,10 +26,13 @@ import kotlin.math.abs
 
 /** Each signal has its own labelled axis; values with different units never share an amplitude scale. */
 @Composable
-fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample>, connected: Boolean, source: String) {
+fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample>, connected: Boolean, source: String,
+    inspectionLocked: Boolean = false) {
     val recording by repository.recording.collectAsState()
     val history by repository.history.collectAsState()
     val storageError by repository.storageError.collectAsState()
+    var historyTab by rememberSaveable { mutableStateOf(false) }
+    var windowSeconds by rememberSaveable { mutableStateOf(60) }
     var paused by remember { mutableStateOf<List<TelemetrySample>?>(null) }
     var opened by remember { mutableStateOf<TelemetryRecording?>(null) }
     var selected by remember { mutableStateOf(setOf(0x0D, 0x0C)) }
@@ -46,38 +51,57 @@ fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample
             }; "CSV exported" }.getOrElse { "Export failed: ${it.message}" }
         }
     }
-    pendingDelete?.let { summary ->
+    pendingDelete?.takeUnless { inspectionLocked }?.let { summary ->
         AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Delete recording?") },
             text = { Text("This removes the local recording and its samples.") },
             confirmButton = { TextButton(onClick = { repository.delete(summary); opened = null; pendingDelete = null }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Keep") } })
     }
-    val samples = opened?.samples ?: paused ?: live
+    LaunchedEffect(inspectionLocked) {
+        if (inspectionLocked) { historyTab = false; paused = null; opened = null; cursor = 1f; pendingDelete = null }
+    }
+    val showHistory = historyTab && !inspectionLocked
+    val liveWindow = remember(live, windowSeconds) { telemetryWindow(live, windowSeconds) }
+    val samples = if (showHistory) opened?.samples.orEmpty() else if (inspectionLocked) liveWindow else paused ?: liveWindow
     val available = remember(samples) { samples.distinctBy { it.pid } }
     val firstTime = samples.minOfOrNull { it.sourceTimeNanos } ?: 0L
     val endTime = samples.maxOfOrNull { it.sourceTimeNanos } ?: firstTime
     val span = (endTime - firstTime).coerceAtLeast(1L)
-    val inspectTime = firstTime + (span * cursor).toLong()
+    val inspectTime = firstTime + (span * if (inspectionLocked || (!showHistory && paused == null)) 1f else cursor).toLong()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Telemetry", style = MaterialTheme.typography.titleLarge)
-        val displayedSource = opened?.dataSource ?: source
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !showHistory, onClick = { historyTab = false; cursor = 1f }, label = { Text("Live") }, modifier = Modifier.testTag("telemetry-live-tab"))
+            FilterChip(selected = showHistory, enabled = !inspectionLocked, onClick = { historyTab = true; cursor = 1f }, label = { Text("Recordings") }, modifier = Modifier.testTag("telemetry-recordings-tab"))
+        }
+        if (inspectionLocked) Text("โหมดขับรถ: บันทึกได้ แต่การตรวจสอบย้อนหลังถูกปิด", style = MaterialTheme.typography.bodySmall)
+        val displayedSource = if (showHistory) opened?.dataSource ?: source else source
         Text(if (displayedSource.contains("MOCK")) "SIMULATED SOURCE — not vehicle measurements" else "Source: $displayedSource · observed OBD responses", style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = connected || recording.active, onClick = {
                 if (recording.active) repository.stop() else repository.start(source = source)
             }) { Text(if (recording.active) "Stop & save" else "Record") }
-            OutlinedButton(enabled = opened == null, onClick = { paused = if (paused == null) live.toList() else null }) { Text(if (paused == null) "Pause inspection" else "Resume live") }
-            if (opened != null) OutlinedButton(onClick = { opened = null }) { Text("Back to live") }
+            if (!showHistory) OutlinedButton(enabled = !inspectionLocked, onClick = { paused = if (paused == null) liveWindow.toList() else null; cursor = 1f }) { Text(if (paused == null) "Pause inspection" else "Resume live") }
         }
         Text(if (recording.active) "Recording ${recording.readingFrames} source samples · limit 20,000 / 1 h" else "Local recordings · newest 20 retained", style = MaterialTheme.typography.bodySmall)
         storageError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        if (!showHistory) {
+            Text("ช่วงเวลาที่มีข้อมูลในหน่วยความจำ (สูงสุด 1,200 ตัวอย่างรวมทุก PID)", style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(30, 60, 300, 0).forEach { seconds ->
+                    FilterChip(selected = windowSeconds == seconds, enabled = !inspectionLocked, onClick = { windowSeconds = seconds; paused = null; cursor = 1f },
+                        label = { Text(if (seconds == 0) "All" else if (seconds == 300) "5m" else "${seconds}s") })
+                }
+            }
+        }
+        if (!showHistory || opened != null) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            available.forEach { signal -> FilterChip(selected = signal.pid in selected, onClick = {
+            available.forEach { signal -> FilterChip(selected = signal.pid in selected, enabled = !inspectionLocked, onClick = {
                 selected = if (signal.pid in selected) selected - signal.pid else (selected + signal.pid).takeLastSet(4)
             }, label = { Text("${signal.name} · ${signal.unit}") }) }
         }
         if (samples.isEmpty()) Text("No source samples yet. Connect a supported adapter; unavailable values are never zero.")
+        if (!showHistory && !connected && samples.isNotEmpty()) Text("Disconnected · retained observations, not live values")
         available.filter { it.pid in selected }.forEach { signal ->
             val series = remember(samples, signal.pid) { samples.filter { it.pid == signal.pid } }
             val valid = series.filter { it.quality == SampleQuality.VALID && it.value != null }
@@ -91,10 +115,13 @@ fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample
             SignalPlot(series, firstTime, span, inspectTime, signal.unit)
         }
         if (samples.isNotEmpty()) {
-            Slider(value = cursor, onValueChange = { cursor = it; if (paused == null && opened == null) paused = live.toList() },
+            Slider(value = if (inspectionLocked || (!showHistory && paused == null)) 1f else cursor, enabled = !inspectionLocked,
+                onValueChange = { cursor = it; if (paused == null && !showHistory) paused = liveWindow.toList() },
                 modifier = Modifier.semantics { contentDescription = "Inspect measured telemetry sample time" })
             Text(String.format(Locale.US, "Cursor %.3f s · time axis 0–%.3f s · gaps >1.5 s break the curve", (inspectTime-firstTime)/1e9, span/1e9), style = MaterialTheme.typography.bodySmall)
         }
+        }
+        if (showHistory) {
         Text("Recording history", style = MaterialTheme.typography.titleMedium)
         if (history.isEmpty()) Text("No saved recordings")
         history.forEach { summary ->
@@ -103,7 +130,7 @@ fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample
             summary.stopReason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (summary.recordingId != null) {
-                    TextButton(onClick = { scope.launch { opened = repository.loadRecording(summary.recordingId); if(opened == null) message = "Recording file unavailable" } }) { Text("Open") }
+                    TextButton(onClick = { scope.launch { opened = repository.loadRecording(summary.recordingId); cursor = 1f; if(opened == null) message = "Recording file unavailable" } }) { Text("Open") }
                     TextButton(onClick = { scope.launch {
                         exporting = repository.loadRecording(summary.recordingId)
                         if (exporting != null) export.launch("NowTuneUp-${summary.recordingId}.csv") else message = "Recording file unavailable"
@@ -111,6 +138,7 @@ fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample
                 } else Text("Legacy summary · no raw samples", style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = { pendingDelete = summary }) { Text("Delete") }
             }
+        }
         }
     }
 }

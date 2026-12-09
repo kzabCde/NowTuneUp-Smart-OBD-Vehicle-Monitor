@@ -100,6 +100,7 @@ import com.nowtuneup.app.ui.dashboard.editor.DashboardEditor
 import com.nowtuneup.app.ui.screens.DiagnosticsScreen
 import com.nowtuneup.app.ui.screens.GaugeAppearanceScreen
 import com.nowtuneup.app.ui.screens.LiveDataScreen
+import com.nowtuneup.app.ui.screens.DrivingTelemetryScreen
 import com.nowtuneup.app.ui.screens.SettingsScreen
 import com.nowtuneup.app.ui.vehicle.VehicleProfilesScreen
 import com.nowtuneup.app.ui.vehicle.rememberVehicleProfileRepository
@@ -120,6 +121,7 @@ private enum class AppPage(val title: String) {
     CONNECTION("การเชื่อมต่อ"),
     DIAGNOSTICS("ตรวจปัญหา"),
     LIVE("ข้อมูลสด"),
+    TELEMETRY("Driving Telemetry"),
     VEHICLES("รถของฉัน"),
     DASHBOARDS("จัดการหน้าปัด"),
     GAUGE_APPEARANCE("รูปลักษณ์เกจ"),
@@ -183,7 +185,7 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
     val activity = context as? Activity
 
     val dashboardDemandVisible = selectedDestination == AppDestination.HOME && secondaryPage == null && editingProfile == null
-    val liveDemandVisible = secondaryPage == AppPage.LIVE && editingProfile == null
+    val liveDemandVisible = (secondaryPage == AppPage.LIVE || secondaryPage == AppPage.TELEMETRY) && editingProfile == null
     val demandLandscape = configuration.screenWidthDp > configuration.screenHeightDp
     LaunchedEffect(viewModel, dashboardDemandVisible, liveDemandVisible, demandLandscape) {
         viewModel.setTelemetryScreen(dashboardDemandVisible, liveDemandVisible, demandLandscape)
@@ -375,7 +377,9 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                             when (route.second) {
                                 AppPage.CONNECTION -> ConnectionScreen(viewModel)
                                 AppPage.DIAGNOSTICS -> DiagnosticsScreen(viewModel)
-                                AppPage.LIVE -> LiveDataScreen(viewModel, onOpenConnection = { open(AppPage.CONNECTION) })
+                                AppPage.LIVE -> LiveDataScreen(viewModel, onOpenConnection = { open(AppPage.CONNECTION) },
+                                    onOpenTelemetry = { open(AppPage.TELEMETRY) })
+                                AppPage.TELEMETRY -> DrivingTelemetryScreen(viewModel, onOpenConnection = { open(AppPage.CONNECTION) })
                                 AppPage.VEHICLES -> VehicleProfilesScreen(repository = vehicleRepository,
                                     onContinue = { select(AppDestination.HOME) },
                                     showBackAction = true, onBack = ::closePage)
@@ -410,7 +414,8 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                                         onManageVehicles = { open(AppPage.VEHICLES) },
                                         onConnection = { open(AppPage.CONNECTION) },
                                         onDiagnostics = { open(AppPage.DIAGNOSTICS) },
-                                        onLiveData = { open(AppPage.LIVE) })
+                                        onLiveData = { open(AppPage.LIVE) },
+                                        onTelemetry = { open(AppPage.TELEMETRY) })
                                     AppDestination.SETTINGS -> SettingsScreen(
                                         viewModel,
                                         onOpenGaugeAppearance = { open(AppPage.GAUGE_APPEARANCE) },
