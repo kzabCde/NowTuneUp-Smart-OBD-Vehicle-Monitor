@@ -39,14 +39,15 @@ fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample
     var cursor by remember { mutableFloatStateOf(1f) }
     var pendingDelete by remember { mutableStateOf<LiveSessionSummary?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    var exporting by remember { mutableStateOf<TelemetryRecording?>(null) }
+    var exportingId by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        val data = exporting
-        if (uri != null && data != null) scope.launch {
+        val id = exportingId
+        exportingId = null
+        if (uri != null && id != null) scope.launch {
             message = runCatching { withContext(Dispatchers.IO) {
-                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(telemetryCsv(data)) }
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { check(repository.exportRecording(id, it)) { "Recording file unavailable" } }
                     ?: error("Unable to open CSV destination")
             }; "CSV exported" }.getOrElse { "Export failed: ${it.message}" }
         }
@@ -77,12 +78,12 @@ fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample
         val displayedSource = if (showHistory) opened?.dataSource ?: source else source
         Text(if (displayedSource.contains("MOCK")) "SIMULATED SOURCE — not vehicle measurements" else "Source: $displayedSource · observed OBD responses", style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = connected || recording.active, onClick = {
+            Button(enabled = !recording.saving && !recording.preparing && (connected || recording.active), onClick = {
                 if (recording.active) repository.stop() else repository.start(source = source)
-            }) { Text(if (recording.active) "Stop & save" else "Record") }
+            }) { Text(if (recording.saving) "Saving…" else if (recording.preparing) "Preparing…" else if (recording.active) "Stop & save" else "Record") }
             if (!showHistory) OutlinedButton(enabled = !inspectionLocked, onClick = { paused = if (paused == null) liveWindow.toList() else null; cursor = 1f }) { Text(if (paused == null) "Pause inspection" else "Resume live") }
         }
-        Text(if (recording.active) "Recording ${recording.readingFrames} source samples · limit 20,000 / 1 h" else "Local recordings · newest 20 retained", style = MaterialTheme.typography.bodySmall)
+        Text(if (recording.active) "Recording ${recording.readingFrames} queued source samples · limit 250,000 / 4 h" else if (recording.saving) "Saving committed samples…" else "Local recordings · newest 20 retained · storage cap 256 MiB", style = MaterialTheme.typography.bodySmall)
         storageError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         if (!showHistory) {
@@ -93,6 +94,9 @@ fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample
                         label = { Text(if (seconds == 0) "All" else if (seconds == 300) "5m" else "${seconds}s") })
                 }
             }
+        }
+        if (showHistory && opened != null && (opened?.totalSampleCount ?: 0) > samples.size) {
+            Text("Preview: latest ${samples.size} of ${opened?.totalSampleCount} samples. CSV includes the complete recording.", style = MaterialTheme.typography.bodySmall)
         }
         if (!showHistory || opened != null) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -130,13 +134,13 @@ fun TelemetryPanel(repository: LiveSessionRepository, live: List<TelemetrySample
             summary.stopReason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (summary.recordingId != null) {
-                    TextButton(onClick = { scope.launch { opened = repository.loadRecording(summary.recordingId); cursor = 1f; if(opened == null) message = "Recording file unavailable" } }) { Text("Open") }
-                    TextButton(onClick = { scope.launch {
-                        exporting = repository.loadRecording(summary.recordingId)
-                        if (exporting != null) export.launch("NowTuneUp-${summary.recordingId}.csv") else message = "Recording file unavailable"
-                    } }) { Text("Export CSV") }
+                    TextButton(enabled = !recording.active && !recording.saving && !recording.preparing, onClick = { scope.launch { opened = repository.loadRecording(summary.recordingId); cursor = 1f; if(opened == null) message = "Recording file unavailable" } }) { Text("Open") }
+                    TextButton(enabled = !recording.active && !recording.saving && !recording.preparing, onClick = {
+                        exportingId = summary.recordingId
+                        export.launch("NowTuneUp-${summary.recordingId}.csv")
+                    }) { Text("Export CSV") }
                 } else Text("Legacy summary · no raw samples", style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { pendingDelete = summary }) { Text("Delete") }
+                TextButton(enabled = !recording.active && !recording.saving && !recording.preparing, onClick = { pendingDelete = summary }) { Text("Delete") }
             }
         }
         }

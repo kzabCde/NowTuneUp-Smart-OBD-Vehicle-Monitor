@@ -10,6 +10,8 @@ import javax.inject.Singleton
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import java.io.Writer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +42,8 @@ data class LiveRecordingState(
     val startedAtMillis: Long = 0L,
     val readingFrames: Int = 0,
     val trackedMetricCount: Int = 0,
+    val saving: Boolean = false,
+    val preparing: Boolean = false,
 )
 
 private data class MetricAccumulator(
@@ -72,6 +76,19 @@ private data class MetricAccumulator(
     )
 }
 
+/** Producer is bounded and never waits for file I/O. One writer owns the active recording. */
+private class ActiveCapture(val header: CaptureHeader, val startedNanos: Long) {
+    val queue = Channel<List<TelemetrySample>>(RecordingLimits.QUEUE_CHUNKS)
+    val pending = ArrayList<TelemetrySample>(RecordingLimits.CHUNK_SAMPLES)
+    val metrics = mutableSetOf<Int>()
+    var accepted = 0
+    var stoppedAt = header.startedAtMillis
+    var durationMillis = 0L
+    var reason = "Stopped by user"
+    @Volatile var cancelled = false
+    var watchdog: Job? = null
+}
+
 @Singleton
 class LiveSessionRepository @Inject constructor(
     @ApplicationContext context: Context,
@@ -80,61 +97,118 @@ class LiveSessionRepository @Inject constructor(
     private val gson = Gson()
     private val historyType = object : TypeToken<List<LiveSessionSummary>>() {}.type
     private val directory = java.io.File(context.filesDir, "telemetry-v1").apply { mkdirs() }
+    private val chunks = ChunkRecordingStore(directory)
     private val ioScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val storageLock = Any()
     private var chartPublishJob: Job? = null
     private val liveBuffer = TelemetryBuffer(1200)
-    private val rawBuffer = TelemetryBuffer(rolling = false)
-    private var recordingId = ""
-    private var startedNanos = 0L
-    private var dataSource = "OBD"
+    private val rawFilter = TelemetryBuffer(retainSamples = false)
+    private var capture: ActiveCapture? = null
     private val _samples = MutableStateFlow<List<TelemetrySample>>(emptyList())
     val samples: StateFlow<List<TelemetrySample>> = _samples.asStateFlow()
     private val _storageError = MutableStateFlow<String?>(null)
     val storageError = _storageError.asStateFlow()
-    private val accumulators = linkedMapOf<Int, MetricAccumulator>()
-    private val _recording = MutableStateFlow(LiveRecordingState())
+    private val _recording = MutableStateFlow(LiveRecordingState(preparing = true))
     val recording: StateFlow<LiveRecordingState> = _recording.asStateFlow()
     private val _history = MutableStateFlow(readHistory())
     val history: StateFlow<List<LiveSessionSummary>> = _history.asStateFlow()
 
+    init {
+        ioScope.launch {
+            synchronized(storageLock) {
+                runCatching { recoverInterrupted() }
+                    .onFailure { _storageError.value = "Recording recovery incomplete: ${it.message}" }
+            }
+            synchronized(this@LiveSessionRepository) { _recording.value = LiveRecordingState() }
+        }
+    }
+
     @Synchronized
     fun start(nowMillis: Long = System.currentTimeMillis(), source: String = "OBD") {
-        if (_recording.value.active) return
-        dataSource = source
-        recordingId = java.util.UUID.randomUUID().toString()
-        startedNanos = android.os.SystemClock.elapsedRealtimeNanos()
-        rawBuffer.clear()
+        if (capture != null || _recording.value.preparing) return
+        val session = ActiveCapture(CaptureHeader(java.util.UUID.randomUUID().toString(), nowMillis, source),
+            android.os.SystemClock.elapsedRealtimeNanos())
+        capture = session
+        rawFilter.clear()
         _storageError.value = null
-        accumulators.clear()
         _recording.value = LiveRecordingState(active = true, startedAtMillis = nowMillis)
+        ioScope.launch { writeCapture(session) }
+        session.watchdog = ioScope.launch {
+            while (true) {
+                delay(2000L)
+                synchronized(this@LiveSessionRepository) {
+                    if (capture !== session || !_recording.value.active) return@launch
+                    if (android.os.SystemClock.elapsedRealtimeNanos() - session.startedNanos >= RecordingLimits.MAX_DURATION_NANOS) {
+                        finishCapture(session, "Recording duration limit reached (4 hours)")
+                    } else if (!flush(session)) {
+                        finishCapture(session, "Recording writer backlog; unsaved samples discarded", flushPending = false)
+                    }
+                }
+            }
+        }
     }
 
     @Synchronized
     fun ingest(readings: List<VehicleReading>, connected: Boolean = true) {
         val nowNanos = android.os.SystemClock.elapsedRealtimeNanos()
         val nowMillis = System.currentTimeMillis()
-        val liveUpdates = liveBuffer.accept(readings, connected, nowNanos, nowMillis, "live")
-        if (liveUpdates.isNotEmpty()) scheduleChartSnapshot()
-        val state = _recording.value
-        if (!state.active) return
-        val eligible = if (connected) readings.filter { (it.sourceTimeNanos ?: 0L) >= startedNanos } else readings
-        val updates = rawBuffer.accept(eligible, connected, nowNanos, nowMillis, recordingId)
-        updates.filter { it.quality == SampleQuality.VALID }.forEach { sample ->
-            val value = sample.value ?: return@forEach
-            val existing = accumulators[sample.pid]
-            if (existing == null) accumulators[sample.pid] = MetricAccumulator(sample.pid, sample.name,
-                sample.unit, value, value, value, value, 1)
-            else existing.add(value)
+        if (liveBuffer.accept(readings, connected, nowNanos, nowMillis, "live").isNotEmpty()) scheduleChartSnapshot()
+        val session = capture ?: return
+        if (!_recording.value.active) return
+        if (nowNanos - session.startedNanos >= RecordingLimits.MAX_DURATION_NANOS) {
+            finishCapture(session, "Recording duration limit reached (4 hours)")
+            return
         }
-        if (updates.isNotEmpty()) _recording.value = state.copy(
-            readingFrames = state.readingFrames + updates.size, trackedMetricCount = accumulators.size)
-        if (rawBuffer.size >= rawBuffer.capacity || nowNanos - startedNanos >= 3_600_000_000_000L) {
-            stop(reason = "Recording limit reached (20,000 samples / 1 hour)")
+        val eligible = if (connected) readings.filter { (it.sourceTimeNanos ?: 0L) >= session.startedNanos } else readings
+        val updates = rawFilter.accept(eligible, connected, nowNanos, nowMillis, session.header.id)
+        for (sample in updates) {
+            if (session.accepted >= RecordingLimits.MAX_SAMPLES) break
+            session.pending.add(sample)
+            session.accepted++
+            if (sample.quality == SampleQuality.VALID) session.metrics.add(sample.pid)
+            if (session.pending.size == RecordingLimits.CHUNK_SAMPLES && !flush(session)) {
+                finishCapture(session, "Recording writer backlog; unsaved samples discarded", flushPending = false)
+                return
+            }
+        }
+        if (updates.isNotEmpty()) _recording.value = _recording.value.copy(
+            readingFrames = session.accepted, trackedMetricCount = session.metrics.size)
+        if (session.accepted >= RecordingLimits.MAX_SAMPLES) finishCapture(session, "Recording sample limit reached (250,000)")
+    }
+
+    private fun flush(session: ActiveCapture): Boolean {
+        if (session.pending.isEmpty()) return true
+        if (!session.queue.trySend(session.pending.toList()).isSuccess) return false
+        session.pending.clear()
+        return true
+    }
+
+    private fun finishCapture(session: ActiveCapture, reason: String, flushPending: Boolean = true,
+        nowMillis: Long = System.currentTimeMillis()) {
+        if (capture !== session || !_recording.value.active) return
+        val flushed = flushPending && flush(session)
+        session.reason = if (flushed || session.pending.isEmpty()) reason else "$reason; pending samples not saved"
+        session.pending.clear()
+        session.stoppedAt = nowMillis
+        session.durationMillis = ((android.os.SystemClock.elapsedRealtimeNanos() - session.startedNanos) / 1_000_000).coerceAtLeast(0L)
+        session.watchdog?.cancel()
+        _recording.value = _recording.value.copy(active = false, saving = true)
+        session.queue.close()
+    }
+
+    @Synchronized
+    fun stop(nowMillis: Long = System.currentTimeMillis(), reason: String = "Stopped by user") {
+        capture?.let { finishCapture(it, reason, nowMillis = nowMillis) }
+    }
+
+    @Synchronized
+    fun cancel() {
+        capture?.takeIf { _recording.value.active }?.let {
+            it.cancelled = true
+            finishCapture(it, "Cancelled", flushPending = false)
         }
     }
 
-    // Only the chart snapshot is coalesced. Raw buffers and counters retain every accepted sample.
     private fun scheduleChartSnapshot() {
         if (chartPublishJob?.isActive == true) return
         chartPublishJob = ioScope.launch {
@@ -146,65 +220,139 @@ class LiveSessionRepository @Inject constructor(
         }
     }
 
-    @Synchronized
-    fun stop(nowMillis: Long = System.currentTimeMillis(), reason: String = "Stopped by user"): LiveSessionSummary? {
-        val state = _recording.value
-        if (!state.active) return null
-        _recording.value = LiveRecordingState()
-        if (state.readingFrames <= 0 || accumulators.isEmpty()) {
-            accumulators.clear()
-            return null
+    private suspend fun writeCapture(session: ActiveCapture) {
+        val id = session.header.id
+        var index = 0
+        var failure: String? = null
+        try {
+            synchronized(storageLock) { chunks.begin(session.header) }
+            for (batch in session.queue) {
+                if (session.cancelled) break
+                synchronized(storageLock) { chunks.append(id, index, batch) }
+                index++
+            }
+        } catch (error: Exception) {
+            failure = error.message ?: "Recording write failed"
+            synchronized(this) { finishCapture(session, failure, flushPending = false) }
+            session.queue.cancel()
         }
-        val summary = LiveSessionSummary(
-            startedAtMillis = state.startedAtMillis,
-            endedAtMillis = nowMillis,
-            durationMillis = ((android.os.SystemClock.elapsedRealtimeNanos() - startedNanos) / 1_000_000).coerceAtLeast(0L),
-            readingFrames = state.readingFrames,
-            metrics = accumulators.values.map { it.summary() }.sortedBy { it.name },
-            recordingId = recordingId,
-            stopReason = reason,
-        )
-        accumulators.clear()
-        val raw = TelemetryRecording(recordingId, state.startedAtMillis, nowMillis, rawBuffer.snapshot(), reason, dataSource)
-        ioScope.launch {
+        try {
             synchronized(storageLock) {
-                runCatching {
-                    val destination = java.io.File(directory, "${raw.id}.json")
-                    val temporary = java.io.File(directory, "${raw.id}.tmp")
-                    temporary.writeText(gson.toJson(raw))
-                    check(temporary.renameTo(destination)) { "Unable to save telemetry" }
-                    val updated = (listOf(summary) + _history.value).take(MAX_HISTORY)
-                    check(preferences.edit().putString(KEY_HISTORY, gson.toJson(updated, historyType)).commit())
-                    _history.value = updated
-                    val retained = updated.mapNotNull { it.recordingId }.toSet()
-                    directory.listFiles()?.filter { it.extension == "json" && it.nameWithoutExtension !in retained }?.forEach { it.delete() }
-                }.onFailure { _storageError.value = "Recording was not saved: ${it.message}" }
+                if (session.cancelled) chunks.delete(id)
+                else if (index > 0) {
+                    val reason = failure?.let { "Partial recording: $it" } ?: session.reason
+                    val manifest = summarize(session.header, session.stoppedAt, session.durationMillis, reason)
+                    chunks.finish(id, manifest)
+                    saveSummary(manifest.summary)
+                    if (failure != null || reason.contains("not saved") || reason.contains("backlog")) {
+                        _storageError.value = reason
+                    }
+                } else {
+                    chunks.delete(id)
+                    if (failure != null) _storageError.value = failure
+                }
+            }
+        } catch (error: Exception) {
+            _storageError.value = "Recording finalization failed; committed chunks retained: ${error.message}"
+        } finally {
+            synchronized(this) {
+                if (capture === session) {
+                    session.watchdog?.cancel()
+                    capture = null
+                    _recording.value = LiveRecordingState()
+                }
             }
         }
-        return summary
     }
 
-    @Synchronized
-    fun cancel() {
-        accumulators.clear()
-        _recording.value = LiveRecordingState()
+    /** Statistics describe committed samples only; no full raw session is loaded into RAM. */
+    private fun summarize(header: CaptureHeader, ended: Long?, duration: Long?, reason: String): CaptureManifest {
+        val accumulators = linkedMapOf<Int, MetricAccumulator>()
+        var count = 0
+        var firstNanos: Long? = null
+        var lastNanos = 0L
+        var lastWall = header.startedAtMillis
+        chunks.forEachSample(header.id) { sample ->
+            count++
+            firstNanos = minOf(firstNanos ?: sample.sourceTimeNanos, sample.sourceTimeNanos)
+            lastNanos = maxOf(lastNanos, sample.sourceTimeNanos)
+            lastWall = maxOf(lastWall, sample.sourceTimestampMillis)
+            val value = sample.value?.takeIf { it.isFinite() && sample.quality == SampleQuality.VALID }
+            if (value != null) {
+                val existing = accumulators[sample.pid]
+                if (existing == null) accumulators[sample.pid] = MetricAccumulator(sample.pid, sample.name,
+                    sample.unit, value, value, value, value, 1)
+                else existing.add(value)
+            }
+        }
+        return CaptureManifest(LiveSessionSummary(header.startedAtMillis, ended ?: lastWall,
+            duration ?: ((lastNanos - (firstNanos ?: lastNanos)) / 1_000_000).coerceAtLeast(0L),
+            count, accumulators.values.map { it.summary() }.sortedBy { it.name }, header.id, reason), header.dataSource)
+    }
+
+    private fun recoverInterrupted() {
+        val indexed = _history.value.mapNotNull { it.recordingId }.toSet()
+        for (header in chunks.headers().sortedBy { it.startedAtMillis }) {
+            if (header.id in indexed) continue
+            runCatching {
+                val manifest = chunks.manifest(header.id) ?: summarize(header, null, null, "Recovered after interrupted recording")
+                if (manifest.summary.readingFrames > 0) {
+                    chunks.finish(header.id, manifest)
+                    saveSummary(manifest.summary)
+                } else chunks.delete(header.id)
+            }.onFailure { _storageError.value = "Unable to recover recording ${header.id}: ${it.message}" }
+        }
+    }
+
+    private fun saveSummary(summary: LiveSessionSummary) {
+        val previous = _history.value
+        val updated = (listOf(summary) + previous.filterNot { it.recordingId == summary.recordingId })
+            .sortedByDescending { it.startedAtMillis }.take(MAX_HISTORY)
+        check(preferences.edit().putString(KEY_HISTORY, gson.toJson(updated, historyType)).commit())
+        _history.value = updated
+        val retained = updated.mapNotNull { it.recordingId }.toSet()
+        (previous.mapNotNull { it.recordingId } + listOfNotNull(summary.recordingId))
+            .filterNot { it in retained }.distinct().forEach(::deleteFiles)
     }
 
     fun clearHistory() {
         ioScope.launch { synchronized(storageLock) {
+            val previous = _history.value
             if (preferences.edit().remove(KEY_HISTORY).commit()) {
                 _history.value = emptyList()
-                directory.listFiles()?.forEach { it.delete() }
+                previous.mapNotNull { it.recordingId }.forEach(::deleteFiles)
             } else _storageError.value = "Unable to clear history"
         } }
     }
 
+    private fun readLegacy(id: String): TelemetryRecording? {
+        val file = java.io.File(directory, "$id.json")
+        if (!file.exists() || file.length() > 12_000_000) return null
+        val raw = gson.fromJson(file.readText(), TelemetryRecording::class.java) ?: return null
+        return raw.copy(totalSampleCount = raw.samples.size)
+    }
+
     suspend fun loadRecording(id: String): TelemetryRecording? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         if (!id.matches(Regex("[a-f0-9-]{36}"))) return@withContext null
-        synchronized(storageLock) { runCatching {
-            val file = java.io.File(directory, "$id.json")
-            if (!file.exists() || file.length() > 12_000_000) null else gson.fromJson(file.readText(), TelemetryRecording::class.java)
-        }.getOrNull() }
+        synchronized(storageLock) { runCatching { chunks.preview(id) ?: readLegacy(id) }.getOrNull() }
+    }
+
+    suspend fun exportRecording(id: String, writer: Writer): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (!id.matches(Regex("[a-f0-9-]{36}"))) return@withContext false
+        synchronized(storageLock) {
+            if (chunks.export(id, writer)) true else {
+                val raw = readLegacy(id) ?: return@synchronized false
+                writer.appendLine(TELEMETRY_CSV_HEADER)
+                raw.samples.forEach { writer.appendLine(telemetryCsvRow(it)) }
+                true
+            }
+        }
+    }
+
+    private fun deleteFiles(id: String) {
+        if (!id.matches(Regex("[a-f0-9-]{36}"))) return
+        chunks.delete(id)
+        java.io.File(directory, "$id.json").delete()
     }
 
     fun delete(summary: LiveSessionSummary) {
@@ -212,7 +360,7 @@ class LiveSessionRepository @Inject constructor(
             val updated = _history.value.filterNot { if (summary.recordingId != null) it.recordingId == summary.recordingId else it.recordingId == null && it.startedAtMillis == summary.startedAtMillis }
             if (preferences.edit().putString(KEY_HISTORY, gson.toJson(updated, historyType)).commit()) {
                 _history.value = updated
-                summary.recordingId?.takeIf { it.matches(Regex("[a-f0-9-]{36}")) }?.let { java.io.File(directory, "$it.json").delete() }
+                summary.recordingId?.let(::deleteFiles)
             } else _storageError.value = "Unable to delete recording"
         } }
     }
@@ -220,8 +368,7 @@ class LiveSessionRepository @Inject constructor(
     private fun readHistory(): List<LiveSessionSummary> = runCatching {
         val json = preferences.getString(KEY_HISTORY, null) ?: return emptyList()
         gson.fromJson<List<LiveSessionSummary>>(json, historyType).orEmpty()
-            .sortedByDescending { it.startedAtMillis }
-            .take(MAX_HISTORY)
+            .sortedByDescending { it.startedAtMillis }.take(MAX_HISTORY)
     }.getOrDefault(emptyList())
 
     companion object {
