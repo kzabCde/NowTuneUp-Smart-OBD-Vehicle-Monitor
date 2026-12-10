@@ -1,27 +1,18 @@
 package com.nowtuneup.app.ui.screens
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.nowtuneup.app.feature.live.HistoricalSessionsPanel
 import com.nowtuneup.app.feature.timeslip.PerformanceHistoryScreen
 import com.nowtuneup.app.presentation.dashboard.MainViewModel
-import dagger.hilt.android.EntryPointAccessors
 
-/** Saved history never requests live PID polling. Preserve existing Performance history as default. */
+/** Performance history stays independent; driving history links to its single canonical workspace. */
 @Composable
-fun HistoryWorkspace(viewModel: MainViewModel, onStartPerformance: () -> Unit) {
-    val context = LocalContext.current
-    val repository = remember(context.applicationContext) {
-        EntryPointAccessors.fromApplication(context.applicationContext, NtuToolsEntryPoint::class.java).liveSessionRepository()
-    }
-    val preferences by viewModel.dashboardPreferences.collectAsState()
+fun HistoryWorkspace(viewModel: MainViewModel, onStartPerformance: () -> Unit, onOpenTelemetry: () -> Unit = {}) {
     var driving by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -31,8 +22,12 @@ fun HistoryWorkspace(viewModel: MainViewModel, onStartPerformance: () -> Unit) {
                 modifier = Modifier.testTag("history-driving-tab"))
         }
         Box(Modifier.weight(1f)) {
-            if (driving) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-                item { HistoricalSessionsPanel(repository, preferences.drivingMode) }
+            if (driving) Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Driving Sessions", style = MaterialTheme.typography.titleLarge)
+                Text("บันทึกและดูกราฟย้อนหลังจากหน้า Driving Telemetry เพียงที่เดียว")
+                Button(onClick = onOpenTelemetry, modifier = Modifier.fillMaxWidth().testTag("history-open-recordings")) {
+                    Text("เปิด Driving Telemetry")
+                }
             } else PerformanceHistoryScreen(viewModel, onStartPerformance)
         }
     }

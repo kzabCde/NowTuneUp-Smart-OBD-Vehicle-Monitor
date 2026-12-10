@@ -23,7 +23,7 @@ import dagger.hilt.android.EntryPointAccessors
 
 /** Presentation only: the application-scoped repository owns capture across routes. */
 @Composable
-fun DrivingTelemetryScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit) {
+fun DrivingTelemetryScreen(viewModel: MainViewModel, onOpenConnection: () -> Unit, onOpenDashboard: () -> Unit = {}) {
     val connection by viewModel.connection.collectAsState()
     val connectionUi by viewModel.connectionUiState.collectAsState()
     val preferences by viewModel.dashboardPreferences.collectAsState()
@@ -32,12 +32,11 @@ fun DrivingTelemetryScreen(viewModel: MainViewModel, onOpenConnection: () -> Uni
         EntryPointAccessors.fromApplication(context.applicationContext, NtuToolsEntryPoint::class.java)
             .liveSessionRepository()
     }
-    val samples by repository.samples.collectAsState()
     val connected = connection == ConnectionState.CONNECTED && connectionUi.initialization.ecuConnected
     LazyColumn(Modifier.fillMaxSize().testTag("driving-telemetry-workspace"),
         contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            NtuScreenHeader("Driving Telemetry", "กราฟและการบันทึกจากข้อมูลจริง • ตรวจสอบรายละเอียดเมื่อจอดรถ")
+            NtuScreenHeader("Driving Telemetry", "บันทึกเฉพาะเมื่อกดเริ่ม • ดูกราฟหลังหยุดบันทึก")
         }
         if (!connected) item {
             OutlinedButton(onClick = onOpenConnection, modifier = Modifier.fillMaxWidth()) {
@@ -45,8 +44,8 @@ fun DrivingTelemetryScreen(viewModel: MainViewModel, onOpenConnection: () -> Uni
             }
         }
         item {
-            TelemetryPanel(repository, samples, connected, connectionUi.transportType.name,
-                inspectionLocked = preferences.drivingMode)
+            TelemetryPanel(repository, connected, connectionUi.transportType.name,
+                inspectionLocked = preferences.drivingMode, onOpenDashboard = onOpenDashboard)
         }
     }
 }

@@ -226,6 +226,8 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    val telemetryRecording = liveSessions.recording
+
     private fun applyPollingDemand() {
         val preferences = dashboardPreferences.value
         val selected = dashboards.value.firstOrNull { it.id == preferences.selectedDashboardId }

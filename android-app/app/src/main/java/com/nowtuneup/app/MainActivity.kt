@@ -161,6 +161,7 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
         editingProfile = profile.copy()
     }
     val connectionState by viewModel.connection.collectAsState()
+    val recording by viewModel.telemetryRecording.collectAsState()
     val errorMessage by viewModel.error.collectAsState()
     val preferences by viewModel.dashboardPreferences.collectAsState()
     val dashboards by viewModel.dashboards.collectAsState()
@@ -185,7 +186,7 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
     val activity = context as? Activity
 
     val dashboardDemandVisible = selectedDestination == AppDestination.HOME && secondaryPage == null && editingProfile == null
-    val liveDemandVisible = (secondaryPage == AppPage.LIVE || secondaryPage == AppPage.TELEMETRY) && editingProfile == null
+    val liveDemandVisible = secondaryPage == AppPage.LIVE && editingProfile == null
     val demandLandscape = configuration.screenWidthDp > configuration.screenHeightDp
     LaunchedEffect(viewModel, dashboardDemandVisible, liveDemandVisible, demandLandscape) {
         viewModel.setTelemetryScreen(dashboardDemandVisible, liveDemandVisible, demandLandscape)
@@ -314,6 +315,12 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                             }
                         },
                         actions = {
+                            if ((recording.active || recording.saving) && visiblePage != AppPage.TELEMETRY) {
+                                androidx.compose.material3.TextButton(onClick = { open(AppPage.TELEMETRY) },
+                                    enabled = !performanceActive && editingProfile == null) {
+                                    Text(if (recording.active) "● REC" else "Saving…", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
                             if (visiblePage == null) {
                                 IconButton(onClick = { open(AppPage.CONNECTION) }, enabled = !performanceActive) {
                                     Icon(if (connectionState == ConnectionState.CONNECTED) Icons.Default.CheckCircle else Icons.Default.Bluetooth,
@@ -379,7 +386,8 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                                 AppPage.DIAGNOSTICS -> DiagnosticsScreen(viewModel)
                                 AppPage.LIVE -> LiveDataScreen(viewModel, onOpenConnection = { open(AppPage.CONNECTION) },
                                     onOpenTelemetry = { open(AppPage.TELEMETRY) })
-                                AppPage.TELEMETRY -> DrivingTelemetryScreen(viewModel, onOpenConnection = { open(AppPage.CONNECTION) })
+                                AppPage.TELEMETRY -> DrivingTelemetryScreen(viewModel, onOpenConnection = { open(AppPage.CONNECTION) },
+                                    onOpenDashboard = { select(AppDestination.HOME) })
                                 AppPage.VEHICLES -> VehicleProfilesScreen(repository = vehicleRepository,
                                     onContinue = { select(AppDestination.HOME) },
                                     showBackAction = true, onBack = ::closePage)
@@ -409,7 +417,8 @@ fun NtuApp(viewModel: MainViewModel = hiltViewModel()) {
                                     AppDestination.PERFORMANCE -> TimeSlipScreen(viewModel,
                                         onOpenHistory = { select(AppDestination.HISTORY) },
                                         onSessionActiveChange = { performanceActive = it })
-                                    AppDestination.HISTORY -> HistoryWorkspace(viewModel, onStartPerformance = { select(AppDestination.PERFORMANCE) })
+                                    AppDestination.HISTORY -> HistoryWorkspace(viewModel, onStartPerformance = { select(AppDestination.PERFORMANCE) },
+                                        onOpenTelemetry = { open(AppPage.TELEMETRY) })
                                     AppDestination.GARAGE -> GarageScreen(viewModel,
                                         onManageVehicles = { open(AppPage.VEHICLES) },
                                         onConnection = { open(AppPage.CONNECTION) },
