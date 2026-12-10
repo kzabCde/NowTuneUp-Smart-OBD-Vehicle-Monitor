@@ -1,6 +1,6 @@
 # NowTuneUp (NTU)
 
-NowTuneUp v1.19.5 introduced [polling optimization](docs/development/v1.19.5-polling-optimization.md). Version 1.19.6 adds [global gauge appearance](docs/development/v1.19.6-global-gauge-appearance.md). Version 1.19.7 adds [dashboard simplification and driving telemetry](docs/development/v1.19.7-dashboard-telemetry-refactor.md). The v1.19.8 candidate adds [independent gauge colors and RGB selection](docs/development/gauge-rgb-color-picker.md). [Candidate release notes](docs/releases/v1.19.8.md). Website downloads remain on verified v1.19.7 until signed publication and website sync.
+NowTuneUp v1.19.5 introduced [polling optimization](docs/development/v1.19.5-polling-optimization.md). Version 1.19.6 adds [global gauge appearance](docs/development/v1.19.6-global-gauge-appearance.md). Version 1.19.7 adds [dashboard simplification and driving telemetry](docs/development/v1.19.7-dashboard-telemetry-refactor.md). Version 1.19.8 adds [independent gauge colors and RGB selection](docs/development/gauge-rgb-color-picker.md). The v1.19.9 candidate adds [recording-only telemetry and millisecond inspection](docs/development/recording-only-telemetry.md). [Candidate release notes](docs/releases/v1.19.9.md). Website downloads remain on verified v1.19.8 until signed publication and website sync.
 
 NowTuneUp is a local-first Android vehicle monitor and its official Next.js product/release website. The Android app reads standardized, read-only OBD-II data through ELM327-compatible USB OTG and Bluetooth Classic adapters. The website explains compatibility and installation, discovers signed APKs from GitHub Releases on the server, and redirects downloads only to trusted GitHub assets.
 
@@ -49,8 +49,8 @@ cd android-app
 ./gradlew assembleDebug
 ```
 
-Debug output is `android-app/app/build/outputs/apk/debug/NowTuneUp-v1.19.8-ui-test.apk`.
-The candidate release build is `android-app/app/build/outputs/apk/release/NowTuneUp-v1.19.8-release.apk`. Production signing uses the existing release workflow.
+Debug output is `android-app/app/build/outputs/apk/debug/NowTuneUp-v1.19.9-ui-test.apk`.
+The candidate release build is `android-app/app/build/outputs/apk/release/NowTuneUp-v1.19.9-release.apk`. Production signing uses the existing release workflow.
 
 Mock OBD is not enabled by default. BLE remains an experimental, disabled transport. Standard polling uses equal round-robin for demanded supported PIDs; active Time Slip uses speed priority and OBD-only timing. See the development guide for limits and validation.
 

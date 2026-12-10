@@ -50,3 +50,7 @@ PR #60 must pass all Android CI, Android UI verification, Code Quality and Web C
 ## v1.19.8 release gate
 
 PR #62 must pass Android CI, Android UI verification, Web CI and Code Quality on the final candidate head. Release 1.19.8 / 37 through the existing immutable-tag signed workflow after merge. Preserve v1.19.7 website metadata and binary until verified signed v1.19.8 assets are synchronized and website validation passes. If Actions lacks PR creation permission, manually open the verified website branch and merge after validation; no permission changes. Confirm production deployment and download. Hardware checks remain outstanding.
+
+## v1.19.9 release gate
+
+PR #64 requires Android CI, Android UI verification, Web CI and Code Quality on the final candidate head. Version 1.19.9 / 38. Preserve v1.19.8 website binary and metadata until the production-signed APK and website validation pass. Use a normal manually created website PR from the verified sync branch if Actions cannot create it; do not rerun successful signing or change permissions. Confirm Vercel production and download. Real ECU/endurance checks remain outstanding.
