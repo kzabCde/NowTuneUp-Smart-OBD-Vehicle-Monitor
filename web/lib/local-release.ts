@@ -6,7 +6,7 @@ export const localRelease: ReleaseInfo = {
   "versionCode": 38,
   "apkName": "NowTuneUp-v1.19.9-release.apk",
   "apkSize": 13399836,
-  "downloadUrl": "https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/releases/download/v1.19.9/NowTuneUp-v1.19.9-release.apk",
+  "downloadUrl": "https://nowtuneup.com/downloads/NowTuneUp.apk?version=1.19.9",
   "sha256": "bf05c3796c6d16ab74229a660167adb35f864744b5b5b43fb629ad26f24870b3",
   "minimumAndroid": "Android 8.0",
   "publishedAt": "2026-12-10T06:00:05Z",

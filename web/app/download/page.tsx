@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 };
 
 const steps = [
-  ["01", "Download", "Get the official signed APK from the current GitHub production release."],
+  ["01", "Download", "Get the official signed APK directly from the NowTuneUp website."],
   ["02", "Allow installation", "Android may ask your browser or file manager for permission to install apps."],
   ["03", "Install", "Open the APK and review Android's installation confirmation."],
   ["04", "Set up Home & Garage", "Create or import your dashboard in Home, then add your vehicle and adapter in Garage."],

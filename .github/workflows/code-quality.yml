@@ -18,3 +18,5 @@ jobs:
           ! git grep -En '(BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|ANDROID_KEYSTORE_PASSWORD=.+|GITHUB_TOKEN=gh[ps]_.)' -- ':!.github/workflows/code-quality.yml'
       - name: Validate shell scripts
         run: bash -n scripts/*.sh android-app/gradlew
+      - name: Verify website publication helpers
+        run: python3 -m unittest discover -s scripts -p 'test_website_publication.py'
