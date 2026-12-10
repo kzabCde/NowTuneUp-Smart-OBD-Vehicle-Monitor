@@ -50,6 +50,9 @@ class TelemetryPersistenceTest {
         val overview = reopened.loadRecordingOverview(summary.recordingId)!!
         assertEquals(1, overview.totalSamples)
         assertEquals(42.0, overview.signals.single().points.single().value, 0.0)
+        val detail = reopened.loadRecordingWindow(summary.recordingId, RecordingTimeWindow(sourceTime, sourceTime + 1_000_000L))!!
+        assertEquals(sourceTime, detail.signals.single().points.single().timeNanos)
+        assertEquals(1, detail.totalSamples)
         reopened.delete(summary)
         withTimeout(15_000) { reopened.history.first { it.isEmpty() } }
         assertNull(reopened.loadRecording(summary.recordingId))

@@ -357,6 +357,19 @@ class LiveSessionRepository @Inject constructor(
             }
         }
 
+    internal suspend fun loadRecordingWindow(id: String, window: RecordingTimeWindow): RecordingOverview? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (!id.matches(Regex("[a-f0-9-]{36}"))) return@withContext null
+            synchronized(storageLock) {
+                if (_history.value.none { it.recordingId == id } || _recording.value.active) return@synchronized null
+                runCatching {
+                    chunks.window(id, window) ?: readLegacy(id)?.let { raw ->
+                        recordingWindow(raw.dataSource, raw.samples.size, window) { visit -> raw.samples.forEach(visit) }
+                    }
+                }.getOrNull()
+            }
+        }
+
     suspend fun exportRecording(id: String, writer: Writer): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         if (!id.matches(Regex("[a-f0-9-]{36}"))) return@withContext false
         synchronized(storageLock) {

@@ -4,6 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -120,22 +124,63 @@ private fun HistoricalSessionDetail(repository: LiveSessionRepository, id: Strin
     if (loading) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
     val data = overview ?: run { Text("Recording file unavailable or damaged"); return }
     Text(if (data.dataSource.contains("MOCK")) "SIMULATED SOURCE — not vehicle measurements" else "Source: ${data.dataSource} · recorded observations")
-    Text("${data.totalSamples} samples · ${data.signals.size} signals · ${fmt(data.spanNanos / 1e9)} s",
+    Text("${data.totalSamples} samples · ${data.signals.size} signals · ${ms(data.spanNanos)} ms",
         style = MaterialTheme.typography.bodySmall)
-    Text("หนึ่งกราฟต่อเซ็นเซอร์ • แกนเวลาเดียวกันเริ่มจากตัวอย่างแรก • CSV เก็บค่าต้นฉบับทั้งหมด",
+    Text("หนึ่งกราฟต่อเซ็นเซอร์ • เวลาจากตัวอย่างแรกเป็น ms • แตะกราฟเพื่ออ่านจุดที่วัดจริง",
         style = MaterialTheme.typography.bodySmall)
-    data.signals.forEach { signal ->
-        key(signal.pid) { RecordedSignalCard(signal, data.firstNanos, data.spanNanos) }
+    var widthMs by rememberSaveable(id) { mutableLongStateOf(0L) }
+    var startText by rememberSaveable(id) { mutableStateOf("0") }
+    var startMs by rememberSaveable(id) { mutableLongStateOf(0L) }
+    val maxStart = ((data.spanNanos - widthMs * NANOS_PER_MS).coerceAtLeast(0L) + NANOS_PER_MS - 1) / NANOS_PER_MS
+    val window = if (widthMs == 0L) null else recordingTimeWindow(data.firstNanos, data.lastNanos, startMs, widthMs)
+    var detail by remember(id, window) { mutableStateOf<RecordingOverview?>(null) }
+    var loadingDetail by remember(id, window) { mutableStateOf(window != null) }
+    LaunchedEffect(id, window) {
+        if (window != null) detail = repository.loadRecordingWindow(id, window)
+        loadingDetail = false
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(0L, 10_000L, 1_000L, 100L, 10L, 1L).forEach { width ->
+            FilterChip(selected = widthMs == width, onClick = { widthMs = width; startMs = 0L; startText = "0" },
+                label = { Text(if (width == 0L) "ทั้งหมด" else "$width ms") },
+                modifier = Modifier.testTag("recording-window-$width"))
+        }
+    }
+    if (window != null) {
+        val input = startText.toLongOrNull()
+        OutlinedTextField(value = startText, onValueChange = { startText = it.filter(Char::isDigit).take(12) },
+            label = { Text("เวลาเริ่มต้น (ms)") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            isError = input == null || input !in 0L..maxStart,
+            modifier = Modifier.fillMaxWidth().testTag("recording-window-start"))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = startMs > 0, onClick = {
+                startMs = (startMs - widthMs).coerceAtLeast(0); startText = startMs.toString()
+            }) { Text("ก่อนหน้า") }
+            Button(enabled = input != null && input in 0L..maxStart, onClick = { startMs = input ?: 0L },
+                modifier = Modifier.testTag("recording-window-apply")) { Text("ไปยังเวลา") }
+            OutlinedButton(enabled = startMs < maxStart, onClick = {
+                startMs = (startMs + widthMs).coerceAtMost(maxStart); startText = startMs.toString()
+            }) { Text("ถัดไป") }
+        }
+    }
+    if (loadingDetail) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
+    val displayed = if (window == null) data else detail ?: run { Text("ไม่สามารถอ่านช่วงเวลาที่เลือก"); return }
+    Text("ช่วง ${ms(displayed.firstNanos - data.firstNanos)}–${ms(displayed.lastNanos - data.firstNanos)} ms · ${displayed.totalSamples} observations",
+        style = MaterialTheme.typography.bodySmall)
+    displayed.signals.forEach { signal ->
+        key(signal.pid) { RecordedSignalCard(signal, displayed.firstNanos, displayed.spanNanos, data.firstNanos) }
     }
 }
 
 @Composable
-private fun RecordedSignalCard(signal: RecordedSignal, first: Long, span: Long) {
+private fun RecordedSignalCard(signal: RecordedSignal, first: Long, span: Long, sessionFirst: Long) {
+    var picked by remember(signal, first, span) { mutableStateOf<RecordedPoint?>(null) }
     Card(Modifier.fillMaxWidth().testTag("recorded-signal-${signal.pid}")) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("${signal.name} · ${signal.unit}", style = MaterialTheme.typography.titleMedium)
             if (signal.validCount == 0) {
-                Text("ไม่มีค่าที่วัดได้ใน Session นี้")
+                Text("ไม่มีค่าที่วัดได้ในช่วงเวลานี้")
             } else {
                 Text("Min ${fmt(checkNotNull(signal.minimum))} · Max ${fmt(checkNotNull(signal.maximum))} · Avg ${fmt(checkNotNull(signal.average))}",
                     style = MaterialTheme.typography.bodySmall)
@@ -143,12 +188,19 @@ private fun RecordedSignalCard(signal: RecordedSignal, first: Long, span: Long) 
                     style = MaterialTheme.typography.labelSmall)
                 val minimum = checkNotNull(signal.minimum)
                 val maximum = checkNotNull(signal.maximum)
-                val amplitude = (maximum - minimum).coerceAtLeast(0.1)
+                val amplitude = (maximum - minimum).takeIf { it > 0.0 } ?: 1.0
                 val ink = MaterialTheme.colorScheme.primary
                 val grid = MaterialTheme.colorScheme.outlineVariant
                 Text("${fmt(maximum)} ${signal.unit}", style = MaterialTheme.typography.labelSmall)
-                Canvas(Modifier.fillMaxWidth().height(140.dp).semantics {
-                    contentDescription = "${signal.name}, recorded ${signal.unit} versus elapsed time"
+                Canvas(Modifier.fillMaxWidth().height(140.dp).testTag("recorded-plot-${signal.pid}")
+                    .pointerInput(signal, first, span) {
+                        detectTapGestures { position ->
+                            val fraction = (position.x.toDouble() / size.width.coerceAtLeast(1)).coerceIn(0.0, 1.0)
+                            val requested = first + (span * fraction).toLong()
+                            picked = signal.points.minByOrNull { kotlin.math.abs(it.timeNanos - requested) }
+                        }
+                    }.semantics {
+                    contentDescription = "${signal.name}, recorded ${signal.unit} versus elapsed milliseconds; tap a measured point"
                 }) {
                     for (i in 0..4) {
                         val y = size.height * i / 4f
@@ -165,17 +217,27 @@ private fun RecordedSignalCard(signal: RecordedSignal, first: Long, span: Long) 
                         previous = point
                     }
                     drawPath(path, ink, style = Stroke(1.6.dp.toPx()))
+                    picked?.let { point ->
+                        val x = (((point.timeNanos - first).toDouble() / span.coerceAtLeast(1L)) * size.width).toFloat()
+                        drawLine(ink, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                    }
                 }
                 Text("${fmt(minimum)} ${signal.unit}", style = MaterialTheme.typography.labelSmall)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("0 s", style = MaterialTheme.typography.labelSmall)
-                    Text("${fmt(span / 1e9)} s", style = MaterialTheme.typography.labelSmall)
+                    Text("${ms(first - sessionFirst)} ms", style = MaterialTheme.typography.labelSmall)
+                    Text("${ms(first + span - sessionFirst)} ms", style = MaterialTheme.typography.labelSmall)
                 }
-                if (signal.points.size < signal.validCount) Text("แสดงจุดจริงแบบย่อโดยรักษาค่าต่ำสุด/สูงสุด • ไม่แก้ไขข้อมูล CSV",
-                    style = MaterialTheme.typography.labelSmall)
+                picked?.let { point ->
+                    Text("จุดที่บันทึก: ${ms(point.timeNanos - sessionFirst)} ms · ${point.value} ${signal.unit}",
+                        modifier = Modifier.testTag("recorded-point-${signal.pid}"), style = MaterialTheme.typography.bodySmall)
+                }
+                Text(if (signal.points.size < signal.validCount) "จุดจริงแบบย่อ • ซูมช่วงเวลาสั้นลงเพื่อดูทุกจุด"
+                    else "แสดงทุกจุดที่วัดได้ในช่วงนี้", style = MaterialTheme.typography.labelSmall)
             }
         }
     }
 }
 
 private fun fmt(value: Double): String = String.format(Locale.US, "%.2f", value)
+
+private fun ms(nanos: Long): String = String.format(Locale.US, "%.3f", nanos / 1_000_000.0)

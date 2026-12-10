@@ -16,6 +16,8 @@ internal data class RecordingOverview(
 }
 
 private const val OVERVIEW_BUCKETS = 256
+private const val EXACT_POINT_LIMIT = 1024
+internal const val NANOS_PER_MS = 1_000_000L
 private const val MAX_SIGNALS = 256
 private const val GAP_NANOS = 1_500_000_000L
 
@@ -35,6 +37,7 @@ private class Bucket {
 
 private class SignalBuilder(private val pid: Int, private val name: String, private val unit: String) {
     private val buckets = arrayOfNulls<Bucket>(OVERVIEW_BUCKETS)
+    private var exact: MutableList<RecordedPoint>? = mutableListOf()
     private var count = 0
     private var validCount = 0
     private var min = Double.POSITIVE_INFINITY
@@ -59,12 +62,14 @@ private class SignalBuilder(private val pid: Int, private val name: String, priv
         val index = (((sample.sourceTimeNanos - first).toDouble() / span.coerceAtLeast(1L)) * OVERVIEW_BUCKETS)
             .toInt().coerceIn(0, OVERVIEW_BUCKETS - 1)
         val bucket = buckets[index] ?: Bucket().also { buckets[index] = it }
-        bucket.add(RecordedPoint(sample.sourceTimeNanos, v, segment))
+        val point = RecordedPoint(sample.sourceTimeNanos, v, segment)
+        bucket.add(point)
+        exact?.let { if (it.size < EXACT_POINT_LIMIT) it.add(point) else exact = null }
     }
     fun build(): RecordedSignal = RecordedSignal(pid, name, unit, count, validCount,
         min.takeIf { validCount > 0 }, max.takeIf { validCount > 0 },
         (sum / validCount.coerceAtLeast(1)).takeIf { validCount > 0 },
-        buckets.filterNotNull().flatMap { it.points() }.sortedBy { it.timeNanos })
+        (exact ?: buckets.filterNotNull().flatMap { it.points() }).sortedBy { it.timeNanos })
 }
 
 /** Two sequential passes over committed chunks. No mixed-unit axes, no live snapshots, no full-session allocation. */
@@ -92,4 +97,40 @@ internal fun recordingOverview(source: String, expectedCount: Int,
     }
     check(count == expectedCount) { "Recording sample count mismatch" }
     return RecordingOverview(source, count, first, last, builders.values.map { it.build() }.sortedBy { it.name })
+}
+
+/** Millisecond-aligned viewport, but sample timestamps are never rounded or resampled. */
+internal data class RecordingTimeWindow(val first: Long, val last: Long) {
+    init { require(first <= last) }
+}
+internal fun recordingTimeWindow(first: Long, last: Long, startMillis: Long, widthMillis: Long): RecordingTimeWindow {
+    require(first <= last && widthMillis in 1L..10_000L)
+    val span = last - first
+    val width = (widthMillis * NANOS_PER_MS).coerceAtMost(span)
+    val maxStart = ((span - width) / NANOS_PER_MS).coerceAtLeast(0L)
+    // Permit the final millisecond to reach the actual end even for a fractional-ms session.
+    val start = if (startMillis > maxStart) last - width
+        else first + startMillis.coerceIn(0L, maxStart) * NANOS_PER_MS
+    return RecordingTimeWindow(start, start + width)
+}
+
+internal fun recordingWindow(source: String, expectedCount: Int, window: RecordingTimeWindow,
+    read: ((TelemetrySample) -> Unit) -> Unit): RecordingOverview {
+    require(expectedCount in 1..RecordingLimits.MAX_SAMPLES)
+    val builders = linkedMapOf<Int, SignalBuilder>()
+    var count = 0
+    var inWindow = 0
+    read { sample ->
+        check(++count <= expectedCount) { "Unexpected recording samples" }
+        val builder = builders.getOrPut(sample.pid) {
+            check(builders.size < MAX_SIGNALS) { "Too many recorded signals" }
+            SignalBuilder(sample.pid, sample.name, sample.unit)
+        }
+        if (sample.sourceTimeNanos in window.first..window.last) {
+            builder.accept(sample, window.first, window.last - window.first)
+            inWindow++
+        }
+    }
+    check(count == expectedCount) { "Recording sample count mismatch" }
+    return RecordingOverview(source, inWindow, window.first, window.last, builders.values.map { it.build() }.sortedBy { it.name })
 }
