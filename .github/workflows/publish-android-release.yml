@@ -1,23 +1,19 @@
-name: Publish Android release
+name: Prepare signed website APK
 on:
   push:
-    tags: ['v*']
     branches: ['release/publish-v*']
   workflow_dispatch:
     inputs:
       version:
         description: Semantic version to publish (without the v prefix)
         required: true
-        default: 1.19.1
         type: string
-permissions: { contents: write, pull-requests: write }
+permissions: { contents: write }
 concurrency:
   group: android-production-release
   cancel-in-progress: false
 jobs:
   release:
-    outputs:
-      version: ${{ steps.version.outputs.version }}
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: android-app } }
     env:
@@ -49,18 +45,22 @@ jobs:
             echo "Release notes are missing for v$VERSION"
             exit 1
           }
-      - name: Refuse to overwrite an existing release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Check approved main and unused publication branch
+        working-directory: .
         run: |
           set -euo pipefail
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$RELEASE_VERSION" > "$RUNNER_TEMP/release-probe.json" 2> "$RUNNER_TEMP/release-probe.error"; then
-            echo "Release v$RELEASE_VERSION already exists; refusing to overwrite it." >&2
-            exit 1
-          elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/release-probe.error"; then
-            cat "$RUNNER_TEMP/release-probe.error" >&2
-            exit 1
-          fi
+          case "$GITHUB_REF_NAME" in
+            main|"release/publish-v$RELEASE_VERSION") ;;
+            *) echo "Use reviewed main or its matching release branch" >&2; exit 1 ;;
+          esac
+          git fetch --no-tags origin main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
+          BRANCH="release/website-v$RELEASE_VERSION"
+          existing="$(git ls-remote --heads origin "refs/heads/$BRANCH")"
+          test -z "$existing" || {
+            echo "Existing website branch; inspect and open a normal PR instead." >&2; exit 1;
+          }
+          python3 scripts/sync-website-release.py --check-next-version "$RELEASE_VERSION"
       - name: Require configured production signing credentials
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -81,40 +81,6 @@ jobs:
             echo 'Production signing secrets are required; no unsigned APK will be published.' >&2
             exit 1
           }
-      - name: Create immutable release tag from reviewed main
-        if: ${{ startsWith(github.ref, 'refs/heads/release/publish-v') }}
-        working-directory: .
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF_NAME" = "release/publish-v$RELEASE_VERSION" || {
-            echo "The release branch must match the requested version" >&2
-            exit 1
-          }
-          # A fresh release branch is created from the already reviewed main commit.
-          # Do not permit a modified or stale branch to publish a different tree.
-          git fetch --no-tags origin main
-          main_commit="$(git rev-parse FETCH_HEAD)"
-          head_commit="$(git rev-parse HEAD)"
-          test "$head_commit" = "$main_commit" || {
-            echo "Release branch does not exactly match current main" >&2
-            exit 1
-          }
-          if git ls-remote --exit-code --tags origin "refs/tags/v$RELEASE_VERSION" >/dev/null; then
-            echo "Immutable v$RELEASE_VERSION tag already exists" >&2
-            exit 1
-          fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git tag -a "v$RELEASE_VERSION" -m "NowTuneUp v$RELEASE_VERSION" "$head_commit"
-          git push origin "refs/tags/v$RELEASE_VERSION"
-      - name: Build the immutable release tag source
-        working-directory: .
-        run: |
-          set -euo pipefail
-          # Checkout can create a lightweight local ref for an annotated tag.
-          # Fetch only into FETCH_HEAD to avoid replacing that local tag ref.
-          git fetch --no-tags origin "refs/tags/v$RELEASE_VERSION"
-          git checkout --detach FETCH_HEAD
       - name: Compile and test all release sources
         run: ./gradlew test assembleDebugAndroidTest --max-workers=2
       - name: Lint compiled sources
@@ -141,24 +107,43 @@ jobs:
           scripts/rename-apk.sh "$RELEASE_VERSION"
           scripts/calculate-checksum.sh "android-app/app/build/outputs/apk/release/NowTuneUp-v${RELEASE_VERSION}-release.apk"
           scripts/verify-release.sh "android-app/app/build/outputs/apk/release/NowTuneUp-v${RELEASE_VERSION}-release.apk"
-      - name: Verify production signing identity and APK metadata
+      - name: Verify signed APK and prepare website download
         working-directory: .
         run: |
-          python3 scripts/sync-website-release.py --verify-only --version "$RELEASE_VERSION" \
-            --apk "android-app/app/build/outputs/apk/release/NowTuneUp-v${RELEASE_VERSION}-release.apk" --sdk-root "$ANDROID_HOME"
-      - uses: softprops/action-gh-release@v2
+          python3 scripts/sync-website-release.py --website-only --version "$RELEASE_VERSION" \
+            --apk "android-app/app/build/outputs/apk/release/NowTuneUp-v$RELEASE_VERSION-release.apk" --sdk-root "$ANDROID_HOME"
+      - uses: actions/setup-node@v4
         with:
-          tag_name: v${{ env.RELEASE_VERSION }}
-          name: NowTuneUp v${{ env.RELEASE_VERSION }}
-          body_path: ${{ env.RELEASE_NOTES }}
-          generate_release_notes: true
-          files: |
-            android-app/app/build/outputs/apk/release/NowTuneUp-v${{ env.RELEASE_VERSION }}-release.apk
-            android-app/app/build/outputs/apk/release/NowTuneUp-v${{ env.RELEASE_VERSION }}-release.apk.sha256
-
-  website:
-    needs: release
-    uses: ./.github/workflows/build-bundled-apk.yml
-    with:
-      version: ${{ needs.release.outputs.version }}
-    secrets: inherit
+          node-version: '22'
+      - name: Validate website
+        working-directory: .
+        run: |
+          set -euo pipefail
+          npm install --package-lock=false --no-audit --no-fund
+          npm run typecheck
+          npm run lint --workspace=nowtuneup-web -- --ignore-pattern '.next/**'
+          npm test
+          npm run build
+          git restore -- web/next-env.d.ts
+      - name: Push verified website branch for normal PR
+        working-directory: .
+        run: |
+          set -euo pipefail
+          BRANCH="release/website-v$RELEASE_VERSION"
+          git fetch --no-tags origin main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" || {
+            echo "Main advanced during build; review before publication." >&2; exit 1;
+          }
+          existing="$(git ls-remote --heads origin "refs/heads/$BRANCH")"
+          test -z "$existing"
+          git switch -c "$BRANCH"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f web/public/downloads/NowTuneUp.apk
+          git add web/lib/local-release.ts
+          test "$(git diff --cached --name-only | sort)" = "$(printf '%s\n' web/lib/local-release.ts web/public/downloads/NowTuneUp.apk)"
+          git commit -m "Prepare verified website APK v$RELEASE_VERSION"
+          git push origin "HEAD:refs/heads/$BRANCH"
+          echo "Signed APK and website validation passed. Open a normal PR:" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1" >> "$GITHUB_STEP_SUMMARY"
+          echo "No GitHub Release, tag or automated pull request was created." >> "$GITHUB_STEP_SUMMARY"

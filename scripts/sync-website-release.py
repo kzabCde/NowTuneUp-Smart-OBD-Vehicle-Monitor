@@ -6,10 +6,42 @@ import json
 import re
 import shutil
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPOSITORY = "kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor"
+
+
+SITE = "https://nowtuneup.com"
+
+
+def previous_metadata(root):
+    contents = (root / "web/lib/local-release.ts").read_text()
+    marker = "export const localRelease: ReleaseInfo = "
+    return json.JSONDecoder().raw_decode(contents.split(marker, 1)[1])[0]
+
+
+def next_version(root, version):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("A stable semantic version is required")
+    previous = previous_metadata(root)
+    declared = (root / "android-app/app/build.gradle.kts").read_text()
+    code = int(re.search(r"versionCode = (\d+)", declared)[1])
+    if tuple(map(int, version.split("."))) <= tuple(map(int, previous["version"].split("."))) or code <= previous["versionCode"]:
+        raise ValueError("Website publication requires newer version and build code")
+    if f'versionName = "{version}"' not in declared:
+        raise ValueError("Source version does not match publication request")
+    return code
+
+
+def website_metadata(version, version_code, size, digest, notes, verified_at):
+    if not notes.strip():
+        raise ValueError("Release notes are required")
+    return dict(version=version, tagName=f"v{version}", versionCode=version_code,
+                apkName=f"NowTuneUp-v{version}-release.apk", apkSize=size,
+                downloadUrl=f"{SITE}/downloads/NowTuneUp.apk?version={version}",
+                sha256=digest, minimumAndroid="Android 8.0", publishedAt=verified_at,
+                releaseNotes=notes)
 
 
 def metadata(release, version, version_code, size, digest):
@@ -43,15 +75,23 @@ def certificate(apksigner, apk):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True)
-    parser.add_argument("--apk", type=Path, required=True)
-    parser.add_argument("--sdk-root", type=Path, required=True)
+    parser.add_argument("--version")
+    parser.add_argument("--apk", type=Path)
+    parser.add_argument("--sdk-root", type=Path)
+    parser.add_argument("--check-next-version")
+    parser.add_argument("--website-only", action="store_true")
     parser.add_argument("--release-json", type=Path)
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
-    if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
-        raise ValueError("A stable semantic version is required")
     root = Path(__file__).resolve().parent.parent
+    if args.check_next_version:
+        next_version(root, args.check_next_version)
+        print("Website version gate passed")
+        return
+    if not args.version or not re.fullmatch(r"\d+\.\d+\.\d+", args.version) or not args.apk or not args.sdk_root:
+        parser.error("Provide stable --version, --apk and --sdk-root")
+    if args.website_only:
+        next_version(root, args.version)
     apk = args.apk.resolve()
     if apk.name != f"NowTuneUp-v{args.version}-release.apk":
         raise ValueError("Unexpected artifact filename")
@@ -75,16 +115,21 @@ def main():
     if args.verify_only:
         print(f"Verified signed release {args.version}, code {expected_code}, SHA-256 {digest}")
         return
-    if not args.release_json:
-        raise ValueError("--release-json is required to update the website")
-    result = metadata(json.loads(args.release_json.read_text()), args.version, expected_code, apk.stat().st_size, digest)
+    if args.website_only:
+        notes = (root / f"docs/releases/v{args.version}.md").read_text()
+        result = website_metadata(args.version, expected_code, apk.stat().st_size, digest, notes,
+                                  datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"))
+    else:
+        if not args.release_json:
+            raise ValueError("Use --website-only or provide legacy --release-json")
+        result = metadata(json.loads(args.release_json.read_text()), args.version, expected_code, apk.stat().st_size, digest)
     contents = 'import type { ReleaseInfo } from "@/lib/validation/releases";\n\n'
     contents += "export const localRelease: ReleaseInfo = " + json.dumps(result, ensure_ascii=False, indent=2) + ";\n\n"
     contents += 'export function getLocalRelease(version?: string) {\n  if (version && version !== localRelease.version) return null;\n  return localRelease;\n}\n'
     # Every verification above completes before either production file is changed.
     shutil.copyfile(apk, previous)
     (root / "web/lib/local-release.ts").write_text(contents)
-    print(f"Website synchronized to verified published release {args.version}")
+    print(f"Website prepared with verified production APK {args.version}")
 
 
 if __name__ == "__main__":

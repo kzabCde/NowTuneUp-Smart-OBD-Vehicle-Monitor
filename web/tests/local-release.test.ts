@@ -14,7 +14,7 @@ describe("published Android release metadata", () => {
     expect(localRelease.tagName).toBe(`v${localRelease.version}`);
     expect(localRelease.apkName).toBe(`NowTuneUp-v${localRelease.version}-release.apk`);
     expect(localRelease.downloadUrl).toBe(
-      `https://github.com/kzabCde/NowTuneUp-Smart-OBD-Vehicle-Monitor/releases/download/${localRelease.tagName}/${localRelease.apkName}`,
+      `https://nowtuneup.com/downloads/NowTuneUp.apk?version=${localRelease.version}`,
     );
   });
 
