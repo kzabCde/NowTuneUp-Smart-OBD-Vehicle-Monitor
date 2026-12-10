@@ -106,6 +106,13 @@ internal class ChunkRecordingStore(
         }
     }
 
+    fun overview(id: String): RecordingOverview? {
+        val manifest = manifest(id) ?: return null
+        return recordingOverview(manifest.dataSource, manifest.summary.readingFrames) { visit ->
+            forEachSample(id, visit)
+        }
+    }
+
     fun preview(id: String): TelemetryRecording? {
         val manifest = manifest(id) ?: return null
         val samples = ArrayDeque<TelemetrySample>()

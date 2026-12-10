@@ -101,12 +101,8 @@ class LiveSessionRepository @Inject constructor(
     private val chunks = ChunkRecordingStore(directory)
     private val ioScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val storageLock = Any()
-    private var chartPublishJob: Job? = null
-    private val liveBuffer = TelemetryBuffer(1200)
     private val rawFilter = TelemetryBuffer(retainSamples = false)
     private var capture: ActiveCapture? = null
-    private val _samples = MutableStateFlow<List<TelemetrySample>>(emptyList())
-    val samples: StateFlow<List<TelemetrySample>> = _samples.asStateFlow()
     private val _storageError = MutableStateFlow<String?>(null)
     val storageError = _storageError.asStateFlow()
     private val _recording = MutableStateFlow(LiveRecordingState(preparing = true))
@@ -151,11 +147,11 @@ class LiveSessionRepository @Inject constructor(
 
     @Synchronized
     fun ingest(readings: List<VehicleReading>, connected: Boolean = true) {
-        val nowNanos = android.os.SystemClock.elapsedRealtimeNanos()
-        val nowMillis = System.currentTimeMillis()
-        if (liveBuffer.accept(readings, connected, nowNanos, nowMillis, "live").isNotEmpty()) scheduleChartSnapshot()
+        // Idle telemetry belongs to the live dashboard, not the recording store.
         val session = capture ?: return
         if (!_recording.value.active) return
+        val nowNanos = android.os.SystemClock.elapsedRealtimeNanos()
+        val nowMillis = System.currentTimeMillis()
         if (nowNanos - session.startedNanos >= RecordingLimits.MAX_DURATION_NANOS) {
             finishCapture(session, "Recording duration limit reached (4 hours)")
             return
@@ -213,17 +209,6 @@ class LiveSessionRepository @Inject constructor(
         }
     }
 
-    private fun scheduleChartSnapshot() {
-        if (chartPublishJob?.isActive == true) return
-        chartPublishJob = ioScope.launch {
-            delay(100L)
-            synchronized(this@LiveSessionRepository) {
-                _samples.value = liveBuffer.snapshot()
-                chartPublishJob = null
-            }
-        }
-    }
-
     private suspend fun writeCapture(session: ActiveCapture) {
         val id = session.header.id
         var index = 0
@@ -258,7 +243,7 @@ class LiveSessionRepository @Inject constructor(
                 } else {
                     chunks.delete(id)
                     if (failure != null) _storageError.value = failure
-                    else if (!session.cancelled && session.accepted > 0) _storageError.value = "No recording samples were committed: ${session.reason}"
+                    else if (!session.cancelled) _storageError.value = if (session.accepted > 0) "No recording samples were committed: ${session.reason}" else "No measured samples were recorded; no session saved"
                 }
             }
         } catch (error: Exception) {
@@ -353,6 +338,20 @@ class LiveSessionRepository @Inject constructor(
                 runCatching {
                     chunks.page(id, index) ?: readLegacy(id)?.let { raw ->
                         historicalPage(index, raw.dataSource, raw.samples.size) { visit -> raw.samples.forEach(visit) }
+                    }
+                }.getOrNull()
+            }
+        }
+
+    /** Graphs are available only for a finalized, indexed session; never for an active capture. */
+    internal suspend fun loadRecordingOverview(id: String): RecordingOverview? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (!id.matches(Regex("[a-f0-9-]{36}"))) return@withContext null
+            synchronized(storageLock) {
+                if (_history.value.none { it.recordingId == id }) return@synchronized null
+                runCatching {
+                    chunks.overview(id) ?: readLegacy(id)?.let { raw ->
+                        recordingOverview(raw.dataSource, raw.samples.size) { visit -> raw.samples.forEach(visit) }
                     }
                 }.getOrNull()
             }

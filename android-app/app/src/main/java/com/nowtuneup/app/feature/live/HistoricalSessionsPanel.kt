@@ -3,7 +3,13 @@ package com.nowtuneup.app.feature.live
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
@@ -14,7 +20,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -25,7 +30,6 @@ internal fun HistoricalSessionsPanel(repository: LiveSessionRepository, inspecti
     val recording by repository.recording.collectAsState()
     val error by repository.storageError.collectAsState()
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pageIndex by rememberSaveable { mutableIntStateOf(0) }
     var pendingDelete by remember { mutableStateOf<LiveSessionSummary?>(null) }
     var exportingId by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
@@ -73,7 +77,7 @@ internal fun HistoricalSessionsPanel(repository: LiveSessionRepository, inspecti
         if (selected != null) {
             TextButton(onClick = { selectedId = null }) { Text("กลับไป Driving Sessions") }
             SessionSummary(selected)
-            if (!busy) HistoricalSessionDetail(repository, selected.recordingId!!, pageIndex) { pageIndex = it }
+            if (!busy) HistoricalSessionDetail(repository, selected.recordingId!!)
         } else {
             if (history.isEmpty()) Text("No saved recordings")
             history.forEach { summary ->
@@ -82,7 +86,7 @@ internal fun HistoricalSessionsPanel(repository: LiveSessionRepository, inspecti
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val id = summary.recordingId
                     if (id != null) {
-                        TextButton(enabled = !busy, onClick = { selectedId = id; pageIndex = 0 }) { Text("Open") }
+                        TextButton(enabled = !busy, onClick = { selectedId = id }) { Text("Open") }
                         TextButton(enabled = !busy, onClick = {
                             exportingId = id; export.launch("NowTuneUp-$id.csv")
                         }) { Text("Export CSV") }
@@ -106,90 +110,72 @@ private fun SessionSummary(summary: LiveSessionSummary) {
 }
 
 @Composable
-private fun HistoricalSessionDetail(repository: LiveSessionRepository, id: String, pageIndex: Int, onPage: (Int) -> Unit) {
-    var page by remember(id, pageIndex) { mutableStateOf<HistoricalPage?>(null) }
-    var loading by remember(id, pageIndex) { mutableStateOf(true) }
-    LaunchedEffect(id, pageIndex) {
-        page = repository.loadHistoricalPage(id, pageIndex)
+private fun HistoricalSessionDetail(repository: LiveSessionRepository, id: String) {
+    var overview by remember(id) { mutableStateOf<RecordingOverview?>(null) }
+    var loading by remember(id) { mutableStateOf(true) }
+    LaunchedEffect(id) {
+        overview = repository.loadRecordingOverview(id)
         loading = false
     }
     if (loading) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
-    val data = page ?: run { Text("Recording file unavailable or damaged"); return }
+    val data = overview ?: run { Text("Recording file unavailable or damaged"); return }
     Text(if (data.dataSource.contains("MOCK")) "SIMULATED SOURCE — not vehicle measurements" else "Source: ${data.dataSource} · recorded observations")
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        OutlinedButton(enabled = data.pageIndex > 0, onClick = { onPage(data.pageIndex - 1) }) { Text("Previous") }
-        Text("${data.pageIndex + 1} / ${data.pageCount}", Modifier.padding(8.dp))
-        OutlinedButton(enabled = data.pageIndex + 1 < data.pageCount, onClick = { onPage(data.pageIndex + 1) }) { Text("Next") }
-    }
-    Text("Page ${data.pageIndex + 1}: ${data.samples.size} of ${data.totalSamples} samples · full CSV from session list",
+    Text("${data.totalSamples} samples · ${data.signals.size} signals · ${fmt(data.spanNanos / 1e9)} s",
         style = MaterialTheme.typography.bodySmall)
-    key(id, pageIndex) { HistoricalPlotControls(data) }
+    Text("หนึ่งกราฟต่อเซ็นเซอร์ • แกนเวลาเดียวกันเริ่มจากตัวอย่างแรก • CSV เก็บค่าต้นฉบับทั้งหมด",
+        style = MaterialTheme.typography.bodySmall)
+    data.signals.forEach { signal ->
+        key(signal.pid) { RecordedSignalCard(signal, data.firstNanos, data.spanNanos) }
+    }
 }
 
 @Composable
-private fun HistoricalPlotControls(page: HistoricalPage) {
-    var zoom by rememberSaveable { mutableIntStateOf(1) }
-    var pan by rememberSaveable { mutableFloatStateOf(0f) }
-    var cursor by remember { mutableDoubleStateOf(0.0) }
-    var playing by remember { mutableStateOf(false) }
-    var speed by rememberSaveable { mutableIntStateOf(1) }
-    val choices = remember(page) { page.samples.distinctBy { it.pid } }
-    var selected by remember { mutableStateOf(choices.sortedBy { if (it.pid == 0x0D || it.pid == 0x0C) 0 else 1 }.take(2).map { it.pid }.toSet()) }
-    val view = remember(page, zoom, pan) { historicalViewport(page.samples, zoom, pan) }
-    val time = view.first + (view.span * cursor).toLong()
-    LaunchedEffect(playing, speed, view) {
-        var prior = android.os.SystemClock.elapsedRealtimeNanos()
-        while (playing && cursor < 1.0) {
-            delay(100)
-            val now = android.os.SystemClock.elapsedRealtimeNanos()
-            cursor = replayCursor(cursor, now - prior, view.span, speed)
-            prior = now
-        }
-        playing = false
-    }
-    Text("Zoom · ${zoom}×", style = MaterialTheme.typography.titleSmall)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(1, 2, 4, 8, 16, 32, 64).forEach { factor ->
-            FilterChip(selected = zoom == factor, onClick = { playing = false; zoom = factor; cursor = 0.0 },
-                label = { Text("${factor}×") })
-        }
-    }
-    Text("Pan within page")
-    Slider(value = pan, enabled = zoom > 1, onValueChange = { playing = false; pan = it; cursor = 0.0 },
-        modifier = Modifier.testTag("history-pan"))
-    Text("Session time ${fmt((view.first - page.sessionFirstNanos)/1e9)}–${fmt((view.last - page.sessionFirstNanos)/1e9)} s")
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        choices.forEach { signal ->
-            FilterChip(selected = signal.pid in selected, onClick = {
-                selected = if (signal.pid in selected) selected - signal.pid else (selected + signal.pid).toList().takeLast(4).toSet()
-            }, label = { Text("${signal.name} · ${signal.unit}") })
-        }
-    }
-    choices.filter { it.pid in selected }.forEach { signal ->
-        val series = remember(page, signal.pid, view) {
-            page.samples.filter { it.pid == signal.pid && it.sourceTimeNanos in view.first..view.last }.sortedBy { it.sourceTimeNanos }
-        }
-        val valid = remember(series) { series.filter { it.quality == SampleQuality.VALID }.mapNotNull { it.value?.takeIf(Double::isFinite) } }
-        val nearest = historicalValueAt(series, time)
-        Text("${signal.name}: ${nearest?.value?.let(::fmt) ?: "— unavailable"} ${signal.unit}")
-        if (valid.isEmpty()) Text("No measured values in this window")
-        else Text("Window min ${fmt(valid.min())} · max ${fmt(valid.max())} · avg ${fmt(valid.average())}",
-            style = MaterialTheme.typography.bodySmall)
-        nearest?.let { Text("Measured at ${fmt((it.sourceTimeNanos - page.sessionFirstNanos)/1e9)} s") }
-        SignalPlot(series, view.first, view.span, time, signal.unit)
-    }
-    Text("Cursor ${fmt((time - page.sessionFirstNanos)/1e9)} s")
-    Slider(value = cursor.toFloat(), onValueChange = { playing = false; cursor = it.toDouble() },
-        modifier = Modifier.testTag("history-cursor"))
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { if (playing) playing = false else { if (cursor >= 1.0) cursor = 0.0; playing = true } }) {
-            Text(if (playing) "Pause replay" else "Replay window")
-        }
-        listOf(1, 2, 4).forEach { rate ->
-            FilterChip(selected = speed == rate, onClick = { speed = rate }, label = { Text("${rate}×") })
+private fun RecordedSignalCard(signal: RecordedSignal, first: Long, span: Long) {
+    Card(Modifier.fillMaxWidth().testTag("recorded-signal-${signal.pid}")) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("${signal.name} · ${signal.unit}", style = MaterialTheme.typography.titleMedium)
+            if (signal.validCount == 0) {
+                Text("ไม่มีค่าที่วัดได้ใน Session นี้")
+            } else {
+                Text("Min ${fmt(checkNotNull(signal.minimum))} · Max ${fmt(checkNotNull(signal.maximum))} · Avg ${fmt(checkNotNull(signal.average))}",
+                    style = MaterialTheme.typography.bodySmall)
+                Text("${signal.validCount} valid / ${signal.totalCount} observations",
+                    style = MaterialTheme.typography.labelSmall)
+                val minimum = checkNotNull(signal.minimum)
+                val maximum = checkNotNull(signal.maximum)
+                val amplitude = (maximum - minimum).coerceAtLeast(0.1)
+                val ink = MaterialTheme.colorScheme.primary
+                val grid = MaterialTheme.colorScheme.outlineVariant
+                Text("${fmt(maximum)} ${signal.unit}", style = MaterialTheme.typography.labelSmall)
+                Canvas(Modifier.fillMaxWidth().height(140.dp).semantics {
+                    contentDescription = "${signal.name}, recorded ${signal.unit} versus elapsed time"
+                }) {
+                    for (i in 0..4) {
+                        val y = size.height * i / 4f
+                        drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                    }
+                    val path = Path()
+                    var previous: RecordedPoint? = null
+                    signal.points.forEach { point ->
+                        val x = (((point.timeNanos - first).toDouble() / span.coerceAtLeast(1L)) * size.width).toFloat()
+                        val y = if (maximum == minimum) size.height / 2f
+                            else (size.height * (1 - (point.value - minimum) / amplitude)).toFloat()
+                        if (previous?.segment != point.segment) path.moveTo(x, y) else path.lineTo(x, y)
+                        drawCircle(ink, 1.5.dp.toPx(), Offset(x, y))
+                        previous = point
+                    }
+                    drawPath(path, ink, style = Stroke(1.6.dp.toPx()))
+                }
+                Text("${fmt(minimum)} ${signal.unit}", style = MaterialTheme.typography.labelSmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("0 s", style = MaterialTheme.typography.labelSmall)
+                    Text("${fmt(span / 1e9)} s", style = MaterialTheme.typography.labelSmall)
+                }
+                if (signal.points.size < signal.validCount) Text("แสดงจุดจริงแบบย่อโดยรักษาค่าต่ำสุด/สูงสุด • ไม่แก้ไขข้อมูล CSV",
+                    style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
-    Text("Replay uses recorded timestamps only. Invalid samples and gaps remain unavailable.", style = MaterialTheme.typography.bodySmall)
 }
 
 private fun fmt(value: Double): String = String.format(Locale.US, "%.2f", value)

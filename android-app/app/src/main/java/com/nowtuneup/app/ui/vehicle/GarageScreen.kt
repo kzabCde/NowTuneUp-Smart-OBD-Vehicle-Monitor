@@ -78,7 +78,7 @@ fun GarageContent(
         item { GarageAction("การเชื่อมต่อ", "${connection.transportType.garageLabel()} · ${connection.phase.garageLabel()}", Icons.Default.Bluetooth, onConnection) }
         item { GarageAction("ตรวจสุขภาพรถ", "อ่าน DTC, Readiness และข้อมูลอะแดปเตอร์", Icons.Default.MonitorHeart, onDiagnostics) }
         item { GarageAction("ข้อมูลสด", "ตรวจค่าปัจจุบันและ PID ที่รถรองรับ", Icons.Default.MonitorHeart, onLiveData) }
-        item { GarageAction("Driving Telemetry", "กราฟตามเวลา บันทึกการขับขี่ และส่งออก CSV", Icons.Default.QueryStats, onTelemetry) }
+        item { GarageAction("Driving Telemetry", "เริ่ม / หยุดบันทึก ดูกราฟย้อนหลัง และส่งออก CSV", Icons.Default.QueryStats, onTelemetry) }
         item { ConnectionHealthPanel(health, connection.phase == ConnectionPhase.CONNECTED) }
         if (polling != null) item { PollingStatisticsPanel(polling, connection.phase == ConnectionPhase.CONNECTED, connection.transportType == ObdTransportType.MOCK) }
         item { Text("โปรไฟล์รถและผลตรวจเป็นข้อมูลในอุปกรณ์ ไม่มีบัญชีหรือ cloud ที่จำเป็นต่อการอ่านรถ",
